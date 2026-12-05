@@ -206,6 +206,14 @@ word can be selected and copied. The input captures clicks, so
 `words::word` measures the text and gives the input only that width. A
 word whose `dict_suffix` is not `-en` gets no lookup.
 
+`updates.rs` starts Sparkle on macOS when the window opens. It loads
+`Sparkle.framework` from the bundle's `Contents/Frameworks` while the app
+runs, so nothing links against Sparkle, and a build without the framework
+(`cargo run`, Nix, `just bundle`) gets no updater and no menu item. With
+the framework, it makes one `SPUStandardUpdaterController`, keeps it for
+the life of the process, and puts "Check for Updates…" under About in
+the app menu that winit builds. On other systems `start` does nothing.
+
 The Open button and the description links go through the `opener` crate
 on a background task, because on macOS `open` waits for the command to
 exit. A failure lands in `Open.error`, which the status bar shows.
@@ -216,6 +224,18 @@ The CLI's `build.rs` sets the printed version from `git describe`, so a
 working tree build reads like `0.1.7-3-gabc1234-dirty`. A build without
 `.git` prints the Cargo version. The release recipe bumps `Cargo.toml` and
 `flake.nix`, tags, pushes, waits for the macOS release workflow, and then
-points the Homebrew formula in `../homebrew-tap` at the tarball.
+copies the cask the workflow attached into `../homebrew-tap/Casks`.
+
+`macos/` holds the bundle: `Info.plist`, `icon.svg` and the `icon.png`
+rendered from it, `bundle.sh`, `appcast.py`, and the cask template.
+`bundle.sh` puts both binaries in `target/macos/EpubSync.app` and signs
+it with `IDENTITY` (ad-hoc by default). With `SPARKLE` set to a
+`Sparkle.framework` it copies the framework in and keeps the feed URL;
+without it, it removes the feed URL and the public key. The release
+workflow pins the Sparkle 2 release by version and SHA-256, signs with
+Developer ID and the hardened runtime, notarizes, staples, signs the zip
+with the Sparkle key, and writes `appcast.xml` and `epubsync.rb`. The
+README's Release section lists the secrets it reads.
+`CFBundleVersion` is the release version, which Sparkle compares.
 
 `CHANGELOG.md` gets a prose entry per release before the release commit.

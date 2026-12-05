@@ -16,13 +16,18 @@ nix run github:ahacop/epubsync -- --help
 With Homebrew:
 
 ```sh
-brew install ahacop/tap/epubsync
+brew install --cask ahacop/tap/epubsync
 ```
 
 Nix builds the binaries from source with Rust and Go. Homebrew downloads
-prebuilt Apple Silicon binaries from the GitHub Release for the tag. It
-installs the `epubsync` command and the `epubsync-app` viewer. Each is
-one file and needs no other program on `PATH`.
+a signed and notarized `EpubSync.app` for Apple Silicon from the GitHub
+Release for the tag. It puts the app in `/Applications` and links the
+`epubsync` command from inside the app onto `PATH`. The app updates
+itself, and the command with it, through Sparkle: it checks once a day,
+and EpubSync › Check for Updates… checks at once.
+
+Before 0.1.12 Homebrew installed a formula. To move to the cask, run
+`brew uninstall epubsync` and then the command above.
 
 ## Commands
 
@@ -108,7 +113,7 @@ one at a time and then reads progress and words back, and the Eject
 button there ejects the Kobo.
 
 ```sh
-nix run github:ahacop/epubsync#app   # or, after brew install: epubsync-app
+nix run github:ahacop/epubsync#app   # or, after brew install: open -a EpubSync
 ```
 
 The viewer holds the library while its window is open, so a CLI command
@@ -164,7 +169,29 @@ network.
 ## Release
 
 `just release 0.1.2` bumps the version, commits, tags, and pushes. The
-release workflow builds the CLI for Apple Silicon and attaches the tarball to
-a GitHub Release. The recipe then waits for that release and points the
-Homebrew formula at the new tarball. It expects the tap checkout at
+release workflow builds `EpubSync.app` for Apple Silicon with the CLI
+inside, signs it with Developer ID, notarizes it, and signs the zip for
+Sparkle. It attaches the zip, `appcast.xml`, and the cask `epubsync.rb`
+to a GitHub Release. The recipe then waits for the cask, copies it into
+the tap, and pushes the tap. It expects the tap checkout at
 `../homebrew-tap`, or pass `TAP=<path>`.
+
+The app reads its update feed from
+`https://github.com/ahacop/epubsync/releases/latest/download/appcast.xml`,
+so the release is what ships the update. `macos/Info.plist` holds the
+Sparkle public key. The workflow reads five secrets:
+
+- `MACOS_CERTIFICATE`: the Developer ID Application certificate and its
+  private key, as a `.p12` file in base64.
+- `MACOS_CERTIFICATE_PASSWORD`: the password of that `.p12` file.
+- `NOTARY_KEY`: the text of the App Store Connect API key, `AuthKey_<id>.p8`.
+- `NOTARY_KEY_ID` and `NOTARY_ISSUER`: the key ID and the issuer ID of that key.
+- `SPARKLE_PRIVATE_KEY`: the Sparkle private key, the 32-byte Ed25519
+  seed in base64. `generate_keys -f <file> --account com.ahacop.epubsync`
+  imports that file into a Mac keychain.
+
+If the Sparkle private key is lost, the installed apps cannot update
+again. Keep a copy of it in a password manager.
+
+`just bundle` builds the app on a Mac with an ad-hoc signature and
+without Sparkle, and opens it. Nix and `just app` build no bundle.

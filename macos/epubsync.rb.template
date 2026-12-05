@@ -1,0 +1,27 @@
+cask "epubsync" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/ahacop/epubsync/releases/download/v#{version}/EpubSync.app.zip"
+  name "EpubSync"
+  desc "Manage a KEPUB library and sync it to a Kobo"
+  homepage "https://github.com/ahacop/epubsync"
+
+  livecheck do
+    url "https://github.com/ahacop/epubsync/releases/latest/download/appcast.xml"
+    strategy :sparkle, &:short_version
+  end
+
+  auto_updates true
+  depends_on arch: :arm64
+  depends_on macos: ">= :big_sur"
+
+  app "EpubSync.app"
+  binary "#{appdir}/EpubSync.app/Contents/MacOS/epubsync"
+
+  zap trash: [
+    "~/Library/Application Support/epubsync",
+    "~/Library/Caches/com.ahacop.epubsync",
+    "~/Library/Preferences/com.ahacop.epubsync.plist",
+  ]
+end

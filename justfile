@@ -43,7 +43,7 @@ release version:
 
     [ "$(git branch --show-current)" = main ] || { echo "not on main"; exit 1; }
     [ -z "$(git status --porcelain)" ] || { echo "the tree is not clean"; exit 1; }
-    [ -d "$tap/Formula" ] || { echo "no tap checkout at $tap"; exit 1; }
+    [ -d "$tap/.git" ] || { echo "no tap checkout at $tap"; exit 1; }
     git fetch -q origin
     [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "main is not pushed"; exit 1; }
 
@@ -59,21 +59,35 @@ release version:
     git push -q origin main "v$version"
     echo "pushed v$version"
 
-    # 3. Wait for the release workflow to publish the macOS tarball.
-    #    The build takes several minutes.
+    # 3. Wait for the release workflow to publish the signed app and the
+    #    cask. The build and the notarization take several minutes.
     echo "waiting for the release workflow: https://github.com/ahacop/epubsync/actions"
-    sha=""
+    cask=$(mktemp)
     for _ in $(seq 1 90); do
-        sha=$(gh release download "v$version" --repo ahacop/epubsync --pattern SHA256SUMS --output - 2>/dev/null | cut -d' ' -f1) && [ ${#sha} -eq 64 ] && break
+        gh release download "v$version" --repo ahacop/epubsync --pattern epubsync.rb --output "$cask" --clobber 2>/dev/null && [ -s "$cask" ] && break
         sleep 20
     done
-    [ ${#sha} -eq 64 ] || { echo "no SHA256SUMS on release v$version"; exit 1; }
+    [ -s "$cask" ] || { echo "no epubsync.rb on release v$version"; exit 1; }
 
-    # 4. Point the formula at the new tarball and push the tap.
-    formula="$tap/Formula/epubsync.rb"
+    # 4. Copy the cask into the tap, delete the old formula, and push the tap.
     git -C "$tap" pull -q --ff-only
-    sed -i "s|^  version \".*\"|  version \"$version\"|; s|sha256 \"[0-9a-f]*\"|sha256 \"$sha\"|" "$formula"
-    git -C "$tap" add Formula/epubsync.rb
+    mkdir -p "$tap/Casks"
+    mv "$cask" "$tap/Casks/epubsync.rb"
+    git -C "$tap" add Casks/epubsync.rb
+    if [ -e "$tap/Formula/epubsync.rb" ]; then
+        git -C "$tap" rm -q Formula/epubsync.rb
+    fi
     git -C "$tap" commit -q -m "epubsync $version"
     git -C "$tap" push -q
     echo "tap updated to $version"
+
+[doc("Build EpubSync.app on macOS, ad-hoc signed and without Sparkle, and open it")]
+bundle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v cargo >/dev/null; then
+        exec nix develop --command just bundle
+    fi
+    cargo build --release -p epubsync-cli -p epubsync-app
+    macos/bundle.sh
+    open target/macos/EpubSync.app

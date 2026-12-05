@@ -24,6 +24,7 @@ mod remove;
 mod sync;
 mod table;
 mod theme;
+mod updates;
 mod words;
 
 use std::collections::BTreeMap;
@@ -151,6 +152,7 @@ struct Selected {
 
 #[derive(Debug, Clone)]
 enum Message {
+    Opened,
     /// A click on a row.
     Select(i64),
     /// The sidebar's close button, or the Escape key.
@@ -267,6 +269,7 @@ fn subscription(viewer: &Viewer) -> Subscription<Message> {
             key: keyboard::Key::Named(key::Named::Escape),
             ..
         }) if status == Status::Ignored => Some(Message::Close),
+        Event::Window(window::Event::Opened { .. }) => Some(Message::Opened),
         Event::Window(window::Event::FileHovered(_)) => Some(Message::Hovering(true)),
         Event::Window(window::Event::FilesHoveredLeft) => Some(Message::Hovering(false)),
         Event::Window(window::Event::FileDropped(path)) => Some(Message::Dropped(path)),
@@ -599,9 +602,13 @@ impl Open {
 
 fn update(viewer: &mut Viewer, message: Message) -> Task<Message> {
     let Viewer::Open(open) = viewer else {
+        if let Message::Opened = message {
+            updates::start();
+        }
         return Task::none();
     };
     match message {
+        Message::Opened => updates::start(),
         Message::Select(id) => open.select(id),
         Message::Define(id) => open.define(id),
         // Escape reaches Close while the dialog is shown, and cancels it.
