@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.12 (2026-12-06)
+
+The macOS release is an app. It was a tarball with two bare binaries and
+a Homebrew formula, so the viewer had no icon and no place in Finder,
+Spotlight, or the Dock. The release is now `EpubSync.app` for Apple
+Silicon, with the `epubsync` command inside, signed with Developer ID
+and notarized. Homebrew installs it as a cask, which puts the app in
+`/Applications` and links the command onto `PATH`. To move from the
+formula, run `brew uninstall epubsync` and then
+`brew install --cask ahacop/tap/epubsync`.
+
+The app updates itself, and the command with it, through Sparkle. It
+checks once a day, and EpubSync › Check for Updates… checks at once. A
+build from source has no updater.
+
+The app has an icon: an amber book behind a Kobo-style reader on teal.
+On macOS 26 it is drawn in Liquid Glass, and in dark mode the reader's
+screen turns dark with cream lines. Earlier versions of macOS get a flat
+copy of it.
+
 ## 0.1.11 (2026-10-01)
 
 The viewer syncs to the Kobo. The toolbar gets a Sync tab after Words.
