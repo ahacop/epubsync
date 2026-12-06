@@ -17,15 +17,19 @@ cp macos/Info.plist "$plist"
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 /usr/bin/plutil -replace CFBundleVersion -string "$version" "$plist"
 
-iconset="$(mktemp -d)/EpubSync.iconset"
-mkdir "$iconset"
-for size in 16 32 128 256 512; do
-    /usr/bin/sips -z "$size" "$size" macos/icon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    double=$((size * 2))
-    /usr/bin/sips -z "$double" "$double" macos/icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+# actool compiles the Icon Composer package into Assets.car, which holds the
+# layered Liquid Glass icon and flat renditions, and EpubSync.icns for older
+# systems. It needs an Xcode that reads .icon packages (26 or later). The Nix
+# shell points DEVELOPER_DIR at its own SDK, which has no actool.
+case "${DEVELOPER_DIR:-}" in /nix/store/*) unset DEVELOPER_DIR ;; esac
+partial="$(mktemp)"
+/usr/bin/xcrun actool --compile "$PWD/$app/Contents/Resources" --platform macosx \
+    --minimum-deployment-target 11.0 --app-icon EpubSync \
+    --output-partial-info-plist "$partial" "$PWD/macos/EpubSync.icon" >/dev/null
+rm -f "$partial"
+for f in Assets.car EpubSync.icns; do
+    [ -s "$app/Contents/Resources/$f" ] || { echo "actool did not write $f" >&2; exit 1; }
 done
-/usr/bin/iconutil -c icns "$iconset" -o "$app/Contents/Resources/EpubSync.icns"
-rm -rf "$(dirname "$iconset")"
 
 sign() { /usr/bin/codesign --force ${sign_flags[@]+"${sign_flags[@]}"} --sign "$identity" "$@"; }
 

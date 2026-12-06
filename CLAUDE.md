@@ -226,8 +226,14 @@ working tree build reads like `0.1.7-3-gabc1234-dirty`. A build without
 `flake.nix`, tags, pushes, waits for the macOS release workflow, and then
 copies the cask the workflow attached into `../homebrew-tap/Casks`.
 
-`macos/` holds the bundle: `Info.plist`, `icon.svg` and the `icon.png`
-rendered from it, `bundle.sh`, `appcast.py`, and the cask template.
+`macos/` holds the bundle: `Info.plist`, `EpubSync.icon`, `bundle.sh`,
+`appcast.py`, and the cask template. `EpubSync.icon` is an Icon Composer
+package: the layer SVGs in `Assets/` and the glass, fill, and Dark
+settings in `icon.json`. Edit it in Icon Composer, not by hand.
+`bundle.sh` compiles it with `actool` into `Assets.car`, which
+`CFBundleIconName` names, and `EpubSync.icns` for systems before
+macOS 26. That needs Xcode 26 or later, so `just bundle` and the
+release workflow do too.
 `bundle.sh` puts both binaries in `target/macos/EpubSync.app` and signs
 it with `IDENTITY` (ad-hoc by default). With `SPARKLE` set to a
 `Sparkle.framework` it copies the framework in and keeps the feed URL;

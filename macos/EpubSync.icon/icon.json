@@ -1,0 +1,105 @@
+{
+  "fill" : {
+    "linear-gradient" : [
+      "display-p3:0.25000,0.55000,0.61000,1.00000",
+      "display-p3:0.09000,0.25000,0.29000,1.00000"
+    ]
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "srgb:0.56078,0.59608,0.58039,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "srgb:0.78431,0.75294,0.69020,1.00000"
+              }
+            }
+          ],
+          "glass" : false,
+          "image-name" : "reader-text.svg",
+          "name" : "reader-text"
+        },
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "srgb:0.96078,0.93725,0.88627,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "srgb:0.20784,0.22353,0.23137,1.00000"
+              }
+            }
+          ],
+          "glass" : false,
+          "image-name" : "reader-screen.svg",
+          "name" : "reader-screen"
+        },
+        {
+          "glass" : true,
+          "image-name" : "reader-body.svg",
+          "name" : "reader-body"
+        }
+      ],
+      "name" : "Reader",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "book-cover.svg",
+          "name" : "book-cover"
+        },
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "srgb:0.94902,0.91373,0.83922,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "srgb:0.74902,0.71373,0.63922,1.00000"
+              }
+            }
+          ],
+          "glass" : false,
+          "image-name" : "book-pages.svg",
+          "name" : "book-pages"
+        }
+      ],
+      "name" : "Book",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}

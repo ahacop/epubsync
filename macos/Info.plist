@@ -12,6 +12,8 @@
 	<string>epubsync-app</string>
 	<key>CFBundleIconFile</key>
 	<string>EpubSync</string>
+	<key>CFBundleIconName</key>
+	<string>EpubSync</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
