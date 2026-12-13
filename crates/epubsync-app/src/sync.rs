@@ -9,7 +9,8 @@
 //! it and hands them back in a `Handoff`.
 //!
 //! After the last action one more task deletes the macOS `._` files,
-//! writes the Kobo rows, and reads progress and words back. Then the pane
+//! writes the Kobo rows, makes one Kobo collection per tag, and reads
+//! progress and words back. Then the pane
 //! says what the sync came to.
 //!
 //! The Eject button is always in the pane. It closes the device database
@@ -111,6 +112,8 @@ pub struct Counts {
     dot_files: usize,
     /// The Kobo rows the update changed.
     rows: usize,
+    /// The Kobo collections the update made, changed, or deleted.
+    collections: usize,
     /// The books the device gave progress for.
     books: usize,
     /// The books whose progress differs from the last sync's.
@@ -515,9 +518,10 @@ fn send(library: &mut Library, kobo: &mut Kobo, action: &Action) -> Result<(), S
         .map_err(|e| format!("{e:#}"))
 }
 
-/// Deletes the macOS `._` files, writes the Kobo rows, reads progress and
-/// words back, and closes the device database. The row updates run only
-/// with the write gate open, as in the CLI.
+/// Deletes the macOS `._` files, writes the Kobo rows, makes the Kobo
+/// collections match the tags, reads progress and words back, and closes
+/// the device database. The row updates and the collection changes run
+/// only with the write gate open, as in the CLI.
 fn read_back(library: &mut Library, kobo: &mut Kobo, write_rows: bool) -> Result<Counts> {
     let dot_files = kobo.remove_dot_underscore_files()?;
     let rows = if write_rows {
@@ -528,11 +532,17 @@ fn read_back(library: &mut Library, kobo: &mut Kobo, write_rows: bool) -> Result
     } else {
         0
     };
+    let collections = if write_rows {
+        core_sync::update_collections(library, kobo)?.len()
+    } else {
+        0
+    };
     let back = core_sync::read_back(library, kobo)?;
     kobo.finish()?;
     Ok(Counts {
         dot_files,
         rows,
+        collections,
         books: back.progress.len(),
         changed: back.changed,
         words: back.words.len(),
@@ -676,6 +686,12 @@ fn counts_line(sync: &Sync) -> String {
     }
     if counts.rows > 0 {
         parts.push(format!("{} Kobo rows written", counts.rows));
+    }
+    if counts.collections > 0 {
+        parts.push(format!(
+            "{} updated",
+            crate::count(counts.collections, "Kobo collection")
+        ));
     }
     if counts.books > 0 {
         parts.push(format!(
@@ -994,13 +1010,14 @@ mod tests {
         sync.counts = Counts {
             dot_files: 0,
             rows: 2,
+            collections: 3,
             books: 12,
             changed: 3,
             words: 1,
         };
         assert_eq!(
             counts_line(&sync),
-            "1 sent · 1 deleted · 2 Kobo rows written · progress for 12 books, 3 changed · 1 new word"
+            "1 sent · 1 deleted · 2 Kobo rows written · 3 Kobo collections updated · progress for 12 books, 3 changed · 1 new word"
         );
     }
 
@@ -1228,6 +1245,7 @@ pub(crate) mod library_tests {
             Counts {
                 dot_files: 1,
                 rows: 0,
+                collections: 0,
                 books: 0,
                 changed: 0,
                 words: 0,

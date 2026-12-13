@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::device::{Action, Device, ReadBack, RowUpdate};
+use crate::device::{Action, Collection, Device, ReadBack, RowUpdate, Shelf};
 use crate::metadata::Metadata;
 use db::KoboDb;
 
@@ -113,7 +113,7 @@ impl Kobo {
             Db::Writable(db)
         } else {
             let reason = format!(
-                "Kobo database version {} has not been tested. Replacements and row updates are skipped. \
+                "Kobo database version {} has not been tested. Replacements, row updates, and collection changes are skipped. \
                  Pass --allow-newer-firmware to run them.",
                 db.version
             );
@@ -268,6 +268,29 @@ impl Device for Kobo {
         }
         tx.commit()?;
         Ok(results)
+    }
+
+    fn shelves(&self) -> Result<Option<Vec<Shelf>>> {
+        match &self.db {
+            Db::Missing => Ok(None),
+            Db::Writable(db) | Db::ReadOnly { db, .. } => db.shelves(id_from_volume_id).map(Some),
+        }
+    }
+
+    fn update_collections(&mut self, changes: &[Collection]) -> Result<()> {
+        let db = match &mut self.db {
+            Db::Missing => return Ok(()),
+            Db::ReadOnly { reason, .. } => bail!("{reason}"),
+            Db::Writable(db) => db,
+        };
+        let tx = db.begin()?;
+        for change in changes {
+            db::update_collection(&tx, change, |id| {
+                format!("file:///mnt/onboard/{FOLDER}/{id}.kepub.epub")
+            })?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     fn read_back(&mut self, book_ids: &[i64]) -> Result<ReadBack> {

@@ -540,3 +540,239 @@ fn apply_updates_the_file_size_on_replace_and_sends_again_after_a_device_delete(
     assert_eq!(skipped, vec![Action::Replace { id, revision: 3 }]);
     kobo.finish().unwrap();
 }
+
+const TESTED: i64 = 174;
+
+fn shelf_rows(root: &Path) -> Vec<(String, String, String, String, String)> {
+    let conn = raw(root);
+    let mut stmt = conn
+        .prepare("SELECT Name, Id, Type, _IsDeleted, _IsVisible FROM Shelf ORDER BY Name")
+        .unwrap();
+    stmt.query_map([], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
+}
+
+fn shelf_entries(root: &Path) -> Vec<(String, String)> {
+    let conn = raw(root);
+    let mut stmt = conn
+        .prepare("SELECT ShelfName, ContentId FROM ShelfContent ORDER BY ShelfName, ContentId")
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn tagged_library(dir: &Path) -> (Library, i64, i64) {
+    let mut lib = Library::init(&dir.join("library")).unwrap();
+    let mut ids = Vec::new();
+    for name in ["a.epub", "b.epub"] {
+        let opf = common::SUBJECTS_OPF.replace("Candide", name);
+        let epub = common::write_epub(dir, name, &opf);
+        let ImportOutcome::Imported { id, .. } = lib.import(&epub, true).unwrap() else {
+            panic!()
+        };
+        ids.push(id);
+    }
+    let mut record = lib.get(ids[1]).unwrap().metadata;
+    record.tags = vec!["satire".into()];
+    lib.edit(ids[1], &record).unwrap();
+    (lib, ids[0], ids[1])
+}
+
+fn send_all(lib: &mut Library, kobo: &mut Kobo) {
+    let actions = sync::plan(lib, kobo).unwrap();
+    sync::apply(lib, kobo, &actions, |_| {}).unwrap();
+}
+
+#[test]
+fn sync_makes_one_collection_per_tag_with_the_sent_books() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, a, b) = tagged_library(dir.path());
+    let root = fake_kobo(dir.path(), "N1", TESTED);
+    let mut kobo = Kobo::at(&root).unwrap();
+    kobo.open_db(false).unwrap();
+
+    let planned = sync::plan_collections(&lib, &kobo, sync::Books::Library).unwrap();
+    let names: Vec<&str> = planned.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["optimism-fiction", "satire"]);
+    assert!(planned.iter().all(|c| c.make && !c.delete));
+    assert_eq!(planned[1].add, vec![a, b]);
+    assert!(
+        sync::plan_collections(&lib, &kobo, sync::Books::Sent)
+            .unwrap()
+            .is_empty()
+    );
+
+    send_all(&mut lib, &mut kobo);
+    let done = sync::update_collections(&mut lib, &mut kobo).unwrap();
+    assert_eq!(done, planned);
+
+    let shelf = |name: &str| {
+        (
+            name.to_string(),
+            name.to_string(),
+            "UserTag".to_string(),
+            "false".to_string(),
+            "true".to_string(),
+        )
+    };
+    assert_eq!(
+        shelf_rows(&root),
+        vec![shelf("optimism-fiction"), shelf("satire")]
+    );
+    let volume = |id: i64| kobo.volume_id(id);
+    assert_eq!(
+        shelf_entries(&root),
+        vec![
+            ("optimism-fiction".to_string(), volume(a)),
+            ("satire".to_string(), volume(a)),
+            ("satire".to_string(), volume(b)),
+        ]
+    );
+    let stamp: String = raw(&root)
+        .query_row("SELECT CreationDate FROM Shelf LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stamp.len(), "2026-09-19T12:00:00Z".len());
+
+    assert!(
+        sync::update_collections(&mut lib, &mut kobo)
+            .unwrap()
+            .is_empty()
+    );
+    kobo.finish().unwrap();
+}
+
+#[test]
+fn sync_follows_a_tag_change_and_leaves_other_shelves_and_other_books_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, a, b) = tagged_library(dir.path());
+    let root = fake_kobo(dir.path(), "N1", TESTED);
+    let mut kobo = Kobo::at(&root).unwrap();
+    kobo.open_db(false).unwrap();
+    send_all(&mut lib, &mut kobo);
+    sync::update_collections(&mut lib, &mut kobo).unwrap();
+
+    raw(&root)
+        .execute_batch(
+            "INSERT INTO Shelf (Name, Id, InternalName, Type, _IsDeleted, _IsVisible, _IsSynced)
+             VALUES ('to-read', 'to-read', 'to-read', 'UserTag', 'false', 'true', 'false');
+             INSERT INTO ShelfContent (ShelfName, ContentId, _IsDeleted, _IsSynced)
+             VALUES ('to-read', 'file:///mnt/onboard/EpubSync/1.kepub.epub', 'false', 'false');
+             INSERT INTO ShelfContent (ShelfName, ContentId, _IsDeleted, _IsSynced)
+             VALUES ('optimism-fiction', 'store-book', 'false', 'false');
+             INSERT INTO Activity (Id, Type) VALUES ('satire', 'Shelf');
+             UPDATE ShelfContent SET _IsDeleted = 'true'
+             WHERE ShelfName = 'satire' AND ContentId = 'file:///mnt/onboard/EpubSync/2.kepub.epub';",
+        )
+        .unwrap();
+
+    assert_eq!(lib.rename_tag("satire", "humor").unwrap(), 2);
+    let mut record = lib.get(a).unwrap().metadata;
+    record.tags = vec!["humor".into()];
+    lib.edit(a, &record).unwrap();
+    send_all(&mut lib, &mut kobo);
+
+    let done = sync::update_collections(&mut lib, &mut kobo).unwrap();
+    let names: Vec<&str> = done.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["humor", "optimism-fiction", "satire"]);
+    assert!(done[1].delete && done[2].delete);
+
+    let names: Vec<String> = shelf_rows(&root).into_iter().map(|s| s.0).collect();
+    assert_eq!(names, ["humor", "optimism-fiction", "to-read"]);
+    let volume = |id: i64| kobo.volume_id(id);
+    assert_eq!(
+        shelf_entries(&root),
+        vec![
+            ("humor".to_string(), volume(a)),
+            ("humor".to_string(), volume(b)),
+            ("optimism-fiction".to_string(), "store-book".to_string()),
+            ("to-read".to_string(), volume(a)),
+        ]
+    );
+    let activity: i64 = raw(&root)
+        .query_row("SELECT count(*) FROM Activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(activity, 0);
+
+    assert!(
+        sync::update_collections(&mut lib, &mut kobo)
+            .unwrap()
+            .is_empty()
+    );
+    kobo.finish().unwrap();
+}
+
+#[test]
+fn sync_puts_a_book_back_on_a_collection_and_makes_a_deleted_shelf_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, _a, b) = tagged_library(dir.path());
+    let root = fake_kobo(dir.path(), "N1", TESTED);
+    let mut kobo = Kobo::at(&root).unwrap();
+    kobo.open_db(false).unwrap();
+    send_all(&mut lib, &mut kobo);
+    sync::update_collections(&mut lib, &mut kobo).unwrap();
+
+    raw(&root)
+        .execute_batch(
+            "UPDATE Shelf SET _IsDeleted = 'true' WHERE Name = 'optimism-fiction';
+             UPDATE ShelfContent SET _IsDeleted = 'true'
+             WHERE ShelfName = 'satire' AND ContentId = 'file:///mnt/onboard/EpubSync/2.kepub.epub';",
+        )
+        .unwrap();
+    let done = sync::update_collections(&mut lib, &mut kobo).unwrap();
+    assert_eq!(done.len(), 2);
+    assert!(done[0].make && done[0].add.is_empty());
+    assert!(!done[1].make);
+    assert_eq!(done[1].add, vec![b]);
+
+    let deleted: i64 = raw(&root)
+        .query_row(
+            "SELECT (SELECT count(*) FROM Shelf WHERE _IsDeleted = 'true')
+             + (SELECT count(*) FROM ShelfContent WHERE _IsDeleted = 'true')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(deleted, 0);
+    assert_eq!(shelf_entries(&root).len(), 3);
+    kobo.finish().unwrap();
+}
+
+#[test]
+fn collections_stay_as_they_are_behind_the_write_gate_and_without_a_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, _a, _b) = tagged_library(dir.path());
+    let root = fake_kobo(dir.path(), "N1", UNTESTED);
+    let mut kobo = Kobo::at(&root).unwrap();
+    kobo.open_db(false).unwrap();
+    send_all(&mut lib, &mut kobo);
+    assert!(
+        sync::plan_collections(&lib, &kobo, sync::Books::Library)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        sync::update_collections(&mut lib, &mut kobo)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(shelf_rows(&root).is_empty());
+    kobo.finish().unwrap();
+
+    let mut closed = Kobo::at(&root).unwrap();
+    assert!(
+        sync::plan_collections(&lib, &closed, sync::Books::Library)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        sync::update_collections(&mut lib, &mut closed)
+            .unwrap()
+            .is_empty()
+    );
+}

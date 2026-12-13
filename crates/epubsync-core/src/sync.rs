@@ -4,12 +4,12 @@
 //! device holds differs from the newest row, so the table is a log of
 //! every change a sync saw.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
 
-use crate::device::{Action, Device, Progress, ReadBack, ReadStatus, RowUpdate};
+use crate::device::{Action, Collection, Device, Progress, ReadBack, ReadStatus, RowUpdate};
 use crate::library::{Library, PROGRESS_COLUMNS, ProgressRow, progress_from_row};
 
 /// Records the device and returns the actions for it.
@@ -216,6 +216,87 @@ pub fn update_rows(library: &Library, device: &mut dyn Device) -> Result<Vec<(i6
     let records: Vec<(i64, &crate::metadata::Metadata)> =
         books.iter().map(|b| (b.id, &b.metadata)).collect();
     device.update_rows(&records)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Books {
+    Library,
+    Sent,
+}
+
+fn wanted_collections(
+    library: &Library,
+    serial: &str,
+    books: Books,
+) -> Result<BTreeMap<String, BTreeSet<i64>>> {
+    let mut stmt = library
+        .db
+        .prepare("SELECT book_id FROM sent WHERE device_serial = ?1")?;
+    let sent: BTreeSet<i64> = stmt
+        .query_map([serial], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut wanted: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
+    for book in library.list()? {
+        if books == Books::Sent && !sent.contains(&book.id) {
+            continue;
+        }
+        for tag in book.metadata.tags {
+            wanted.entry(tag).or_default().insert(book.id);
+        }
+    }
+    Ok(wanted)
+}
+
+pub fn plan_collections(
+    library: &Library,
+    device: &dyn Device,
+    books: Books,
+) -> Result<Vec<Collection>> {
+    if device.write_gate().is_some() {
+        return Ok(Vec::new());
+    }
+    let Some(shelves) = device.shelves()? else {
+        return Ok(Vec::new());
+    };
+    let serial = device.serial();
+    let wanted = wanted_collections(library, serial, books)?;
+    let mut stmt = library
+        .db
+        .prepare("SELECT name FROM device_collections WHERE device_serial = ?1")?;
+    let owned: BTreeSet<String> = stmt
+        .query_map([serial], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(crate::device::plan_collections(&wanted, &shelves, &owned))
+}
+
+pub fn update_collections(
+    library: &mut Library,
+    device: &mut dyn Device,
+) -> Result<Vec<Collection>> {
+    if device.write_gate().is_some() || device.shelves()?.is_none() {
+        return Ok(Vec::new());
+    }
+    let changes = plan_collections(library, device, Books::Sent)?;
+    device.update_collections(&changes)?;
+    let serial = device.serial().to_string();
+    let wanted = wanted_collections(library, &serial, Books::Sent)?;
+    let tx = library.db.transaction()?;
+    tx.execute(
+        "INSERT OR IGNORE INTO devices (serial) VALUES (?1)",
+        [&serial],
+    )?;
+    tx.execute(
+        "DELETE FROM device_collections WHERE device_serial = ?1",
+        [&serial],
+    )?;
+    for name in wanted.keys() {
+        tx.execute(
+            "INSERT INTO device_collections (device_serial, name) VALUES (?1, ?2)",
+            params![serial, name],
+        )?;
+    }
+    tx.commit()?;
+    Ok(changes)
 }
 
 #[cfg(test)]

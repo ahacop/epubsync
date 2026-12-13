@@ -11,7 +11,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use crate::device::{Progress, ReadStatus, RowUpdate, Word};
+use std::collections::BTreeSet;
+
+use rusqlite::types::Value;
+
+use crate::device::{Collection, Progress, ReadStatus, RowUpdate, Shelf, Word};
 use crate::metadata::{Metadata, format_series_number};
 
 /// The `dbversion` values the app has been run against on a real Kobo.
@@ -62,6 +66,49 @@ impl KoboDb {
     /// and publisher to the record and writes the ones that differ.
     pub fn update_metadata(&self, volume_id: &str, record: &Metadata) -> Result<RowUpdate> {
         update_metadata(&self.conn, volume_id, record)
+    }
+
+    pub fn shelves(&self, book_id_for: impl Fn(&str) -> Option<i64>) -> Result<Vec<Shelf>> {
+        let mut stmt = self.conn.prepare("SELECT Name, _IsDeleted FROM Shelf")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Value>(1)?))
+        })?;
+        let mut shelves = Vec::new();
+        for row in rows {
+            let (Some(name), deleted) = row? else {
+                continue;
+            };
+            shelves.push(Shelf {
+                name,
+                live: !is_true(&deleted),
+                books: BTreeSet::new(),
+            });
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT ShelfName, ContentId, _IsDeleted FROM ShelfContent")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Value>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (Some(name), Some(content_id), deleted) = row? else {
+                continue;
+            };
+            if is_true(&deleted) {
+                continue;
+            }
+            let Some(id) = book_id_for(&content_id) else {
+                continue;
+            };
+            if let Some(shelf) = shelves.iter_mut().find(|s| s.name == name) {
+                shelf.books.insert(id);
+            }
+        }
+        Ok(shelves)
     }
 
     /// Starts a transaction for a run of `update_metadata` calls.
@@ -215,6 +262,116 @@ pub fn update_metadata(conn: &Connection, volume_id: &str, record: &Metadata) ->
         ],
     )?;
     Ok(RowUpdate::Updated)
+}
+
+fn is_true(value: &Value) -> bool {
+    match value {
+        Value::Integer(n) => *n != 0,
+        Value::Text(t) => t == "true",
+        _ => false,
+    }
+}
+
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
+const LIVE_ENTRY: &str = "SELECT 1 FROM ShelfContent c WHERE c.ShelfName = ?1 \
+     AND (c._IsDeleted IS NULL OR c._IsDeleted NOT IN ('true', 1))";
+
+pub fn update_collection(
+    conn: &Connection,
+    change: &Collection,
+    volume_id: impl Fn(i64) -> String,
+) -> Result<()> {
+    let name = &change.name;
+    if change.make {
+        let exists = conn
+            .query_row("SELECT 1 FROM Shelf WHERE Name = ?1", [name], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if exists {
+            conn.execute(
+                "UPDATE Shelf SET _IsDeleted = 'false' WHERE Name = ?1",
+                [name],
+            )?;
+        } else {
+            conn.execute(
+                &format!(
+                    "INSERT INTO Shelf (CreationDate, InternalName, LastModified, Name, _IsDeleted, \
+                     _IsVisible, _IsSynced, Id, Type)
+                     VALUES ({NOW}, ?1, {NOW}, ?1, 'false', 'true', 'false', ?1, 'UserTag')"
+                ),
+                [name],
+            )?;
+        }
+    }
+    for id in &change.add {
+        let content_id = volume_id(*id);
+        let exists = conn
+            .query_row(
+                "SELECT 1 FROM ShelfContent WHERE ShelfName = ?1 AND ContentId = ?2",
+                params![name, content_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if exists {
+            conn.execute(
+                "UPDATE ShelfContent SET _IsDeleted = 'false' WHERE ShelfName = ?1 AND ContentId = ?2",
+                params![name, content_id],
+            )?;
+        } else {
+            conn.execute(
+                &format!(
+                    "INSERT INTO ShelfContent (ShelfName, ContentId, DateModified, _IsDeleted, _IsSynced)
+                     VALUES (?1, ?2, {NOW}, 'false', 'false')"
+                ),
+                params![name, content_id],
+            )?;
+        }
+    }
+    for id in &change.remove {
+        conn.execute(
+            "DELETE FROM ShelfContent WHERE ShelfName = ?1 AND ContentId = ?2",
+            params![name, volume_id(*id)],
+        )?;
+    }
+    if change.delete {
+        conn.execute(
+            &format!(
+                "DELETE FROM Shelf WHERE Name = ?1 AND (_IsSynced IS NULL OR _IsSynced NOT IN ('true', 1))
+                 AND NOT EXISTS ({LIVE_ENTRY})"
+            ),
+            [name],
+        )?;
+        conn.execute(
+            &format!(
+                "UPDATE Shelf SET _IsDeleted = 'true' WHERE Name = ?1 AND _IsSynced IN ('true', 1)
+                 AND NOT EXISTS ({LIVE_ENTRY})"
+            ),
+            [name],
+        )?;
+        conn.execute(
+            "DELETE FROM ShelfContent WHERE ShelfName = ?1 AND _IsDeleted IN ('true', 1)
+             AND NOT EXISTS (SELECT 1 FROM Shelf WHERE Name = ?1)",
+            [name],
+        )?;
+        let has_activity = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Activity'",
+                [],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if has_activity {
+            conn.execute(
+                "DELETE FROM Activity WHERE Type = 'Shelf' AND Id = ?1 AND NOT EXISTS
+                 (SELECT 1 FROM Shelf WHERE Name = ?1
+                  AND (_IsDeleted IS NULL OR _IsDeleted NOT IN ('true', 1)))",
+                [name],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// The record's authors joined with " & ", the string the Kobo shows.

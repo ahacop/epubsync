@@ -108,6 +108,22 @@ pub enum RowUpdate {
     NoRow,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shelf {
+    pub name: String,
+    pub live: bool,
+    pub books: BTreeSet<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Collection {
+    pub name: String,
+    pub make: bool,
+    pub add: Vec<i64>,
+    pub remove: Vec<i64>,
+    pub delete: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReadBack {
     pub progress: Vec<Progress>,
@@ -133,6 +149,8 @@ pub trait Device {
     /// Keeps each book's device row equal to its record, in one
     /// transaction. Returns what happened per book.
     fn update_rows(&mut self, records: &[(i64, &Metadata)]) -> Result<Vec<(i64, RowUpdate)>>;
+    fn shelves(&self) -> Result<Option<Vec<Shelf>>>;
+    fn update_collections(&mut self, changes: &[Collection]) -> Result<()>;
     /// Reads progress for the given book ids and every looked-up word.
     fn read_back(&mut self, book_ids: &[i64]) -> Result<ReadBack>;
     /// Flushes and closes anything sync opened on the device.
@@ -161,9 +179,130 @@ pub fn plan(
         .collect()
 }
 
+pub fn plan_collections(
+    wanted: &BTreeMap<String, BTreeSet<i64>>,
+    shelves: &[Shelf],
+    owned: &BTreeSet<String>,
+) -> Vec<Collection> {
+    let shelf = |name: &str| shelves.iter().find(|s| s.name == name);
+    let none = BTreeSet::new();
+    let mut changes = Vec::new();
+    for (name, books) in wanted {
+        let found = shelf(name);
+        let have = found.map_or(&none, |s| &s.books);
+        let change = Collection {
+            name: name.clone(),
+            make: !found.is_some_and(|s| s.live),
+            add: books.difference(have).copied().collect(),
+            remove: have.difference(books).copied().collect(),
+            delete: false,
+        };
+        if change.make || !change.add.is_empty() || !change.remove.is_empty() {
+            changes.push(change);
+        }
+    }
+    for name in owned.iter().filter(|name| !wanted.contains_key(*name)) {
+        if let Some(found) = shelf(name).filter(|s| s.live) {
+            changes.push(Collection {
+                name: name.clone(),
+                make: false,
+                add: Vec::new(),
+                remove: found.books.iter().copied().collect(),
+                delete: true,
+            });
+        }
+    }
+    changes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wanted(pairs: &[(&str, &[i64])]) -> BTreeMap<String, BTreeSet<i64>> {
+        pairs
+            .iter()
+            .map(|(name, books)| (name.to_string(), ids(books)))
+            .collect()
+    }
+
+    fn shelf(name: &str, live: bool, books: &[i64]) -> Shelf {
+        Shelf {
+            name: name.into(),
+            live,
+            books: ids(books),
+        }
+    }
+
+    fn names(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    fn change(name: &str, make: bool, add: &[i64], remove: &[i64], delete: bool) -> Collection {
+        Collection {
+            name: name.into(),
+            make,
+            add: add.to_vec(),
+            remove: remove.to_vec(),
+            delete,
+        }
+    }
+
+    #[test]
+    fn makes_a_collection_for_a_tag_the_device_has_no_shelf_for() {
+        assert_eq!(
+            plan_collections(&wanted(&[("satire", &[1, 2])]), &[], &names(&[])),
+            vec![change("satire", true, &[1, 2], &[], false)]
+        );
+    }
+
+    #[test]
+    fn makes_a_deleted_shelf_again_and_keeps_the_books_it_holds() {
+        assert_eq!(
+            plan_collections(
+                &wanted(&[("satire", &[1, 2])]),
+                &[shelf("satire", false, &[1])],
+                &names(&["satire"])
+            ),
+            vec![change("satire", true, &[2], &[], false)]
+        );
+    }
+
+    #[test]
+    fn adds_and_removes_books_and_skips_a_shelf_that_matches() {
+        assert_eq!(
+            plan_collections(
+                &wanted(&[("humor", &[1]), ("satire", &[1, 3])]),
+                &[shelf("humor", true, &[1]), shelf("satire", true, &[1, 2])],
+                &names(&["humor", "satire"])
+            ),
+            vec![change("satire", false, &[3], &[2], false)]
+        );
+    }
+
+    #[test]
+    fn deletes_a_collection_the_app_made_when_no_book_carries_the_tag() {
+        assert_eq!(
+            plan_collections(
+                &wanted(&[]),
+                &[shelf("satire", true, &[1, 2])],
+                &names(&["satire"])
+            ),
+            vec![change("satire", false, &[], &[1, 2], true)]
+        );
+    }
+
+    #[test]
+    fn leaves_a_shelf_the_app_did_not_make_alone() {
+        assert_eq!(
+            plan_collections(
+                &wanted(&[]),
+                &[shelf("to-read", true, &[1])],
+                &names(&["gone"])
+            ),
+            vec![]
+        );
+    }
 
     fn revisions(pairs: &[(i64, i64)]) -> BTreeMap<i64, i64> {
         pairs.iter().copied().collect()

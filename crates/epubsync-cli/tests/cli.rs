@@ -267,6 +267,7 @@ fn syncs_to_a_folder_that_looks_like_a_kobo() {
                 {"action": "delete", "id": 42},
             ],
             "skipped": [],
+            "collections": [],
         })
     );
     assert!(!kobo.join("EpubSync/1.kepub.epub").exists());
@@ -831,4 +832,92 @@ fn lists_and_renames_tags() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("no book carries the tag Short"));
+}
+
+#[test]
+fn sync_plans_and_makes_a_collection_per_tag() {
+    let env = Env::new();
+    env.init();
+    let epub = write_epub(env.path(), "lhod.epub", OPF);
+    env.cmd()
+        .args(["import", epub.to_str().unwrap()])
+        .assert()
+        .success();
+    env.cmd()
+        .args(["edit", "1", "--tag", "Hainish", "--tag", "winter"])
+        .assert()
+        .success();
+
+    let kobo = env.path().join("KOBOeReader");
+    std::fs::create_dir_all(kobo.join(".kobo")).unwrap();
+    std::fs::write(
+        kobo.join(".kobo/version"),
+        "N4181A,3.0.35,4.38.23171,3.0.35,3.0.35,0\n",
+    )
+    .unwrap();
+    let db = kobo.join(".kobo/KoboReader.sqlite");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(include_str!(
+        "../../epubsync-core/tests/fixtures/kobo-schema.sql"
+    ))
+    .unwrap();
+    conn.execute("INSERT INTO dbversion (version) VALUES (174)", [])
+        .unwrap();
+    drop(conn);
+    let shelves = || -> i64 {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row("SELECT count(*) FROM Shelf", [], |r| r.get(0))
+            .unwrap()
+    };
+    let device = kobo.to_str().unwrap();
+
+    env.cmd()
+        .args(["sync", "--device", device, "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "collection  hainish: make, add 1 book\ncollection  winter: make, add 1 book\n",
+        ));
+    let plan = json_output(
+        env.cmd()
+            .args(["sync", "--device", device, "--dry-run", "--json"]),
+    );
+    assert_eq!(
+        plan["collections"],
+        serde_json::json!([
+            {"name": "hainish", "make": true, "add": [1], "remove": [], "delete": false},
+            {"name": "winter", "make": true, "add": [1], "remove": [], "delete": false},
+        ])
+    );
+    assert_eq!(shelves(), 0);
+
+    env.cmd()
+        .args(["sync", "--device", device, "--no-collections"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("collection").not());
+    assert_eq!(shelves(), 0);
+
+    env.cmd()
+        .args(["sync", "--device", device])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "updated the collection hainish\nupdated the collection winter\n",
+        ));
+    assert_eq!(shelves(), 2);
+
+    env.cmd()
+        .args(["edit", "1", "--tag", "winter"])
+        .assert()
+        .success();
+    env.cmd()
+        .args(["sync", "--device", device])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "collection  hainish: take off 1 book, delete when empty\n",
+        ));
+    assert_eq!(shelves(), 1);
 }

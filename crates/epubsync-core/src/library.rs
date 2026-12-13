@@ -28,6 +28,7 @@ const PROGRESS_HISTORY_SQL: &str = include_str!("migrations/4-progress-history.s
 const COVERS_SQL: &str = include_str!("migrations/5-covers.sql");
 const TAGS_SQL: &str = include_str!("migrations/6-tags.sql");
 const NORMALIZED_TAGS_SQL: &str = include_str!("migrations/7-normalized-tags.sql");
+const DEVICE_COLLECTIONS_SQL: &str = include_str!("migrations/8-device-collections.sql");
 const DB_NAME: &str = "library.sqlite";
 const LOCK_NAME: &str = "lock";
 
@@ -492,6 +493,7 @@ fn migrations() -> Migrations<'static> {
         M::up(COVERS_SQL),
         M::up(TAGS_SQL),
         M::up(NORMALIZED_TAGS_SQL),
+        M::up(DEVICE_COLLECTIONS_SQL),
     ])
 }
 

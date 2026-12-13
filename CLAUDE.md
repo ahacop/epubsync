@@ -116,12 +116,31 @@ lines make every other shape an error. A book with no row is
 calls, reads the file of each active book that has none. `Library::cover`
 reads one row and opens no zip, so the viewer calls it while it draws.
 
+Sync makes one Kobo collection per tag. `device::plan_collections` is
+pure: it takes the book ids per tag, the shelves on the device, and the
+names in `device_collections`, and returns one `Collection` per shelf
+that changes. `sync::plan_collections` builds those inputs, with every
+library book for a dry run (`Books::Library`) or the books in `sent`
+(`Books::Sent`). `sync::update_collections` runs after `update_rows`,
+writes the changes in one transaction, and then sets the device's rows in
+`device_collections` to the tags it wrote. A shelf with no row there is
+one the reader made, and sync does not delete it. Both functions return
+nothing while the write gate is closed or the volume has no database.
+`kobo/db.rs` `update_collection` holds the SQL, which follows Calibre's
+`check_for_bookshelf`, `set_bookshelf`, and `delete_empty_bookshelves`:
+the booleans are the strings 'true' and 'false', a new `Shelf` row has
+the name as `Id` and `UserTag` as `Type`, a book leaves a shelf by a
+`DELETE` of its `ShelfContent` row, and an empty shelf is deleted when
+`_IsSynced` is false and marked `_IsDeleted` when it is true. Sync reads
+and writes only the `ShelfContent` rows whose `ContentId` is a book in
+the `EpubSync` folder.
+
 `Device` is the trait. `Kobo` is the only implementation: a mounted volume
 with `.kobo/version`, books under `EpubSync/`, and the database at
 `.kobo/KoboReader.sqlite` opened in place. The column names and the file
 size rule come from Calibre's Kobo driver. Every write is gated on
 `dbversion`. A version not in `TESTED_VERSIONS` makes sync skip
-replacements and row updates.
+replacements, row updates, and collection changes.
 
 `query.rs` holds the filter and sort rules. The filter text matches a
 part of a tag, as typed or in the `normalize_tag` form, and a

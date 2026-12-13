@@ -86,8 +86,8 @@ dropped: "Children's stories" is `childrens-stories`. Import reads the
 subjects, and an edit keeps the element of every tag that stays as the
 file spells it. A new tag is written in the lower case form. `show`
 prints one `Tag` line per tag and the viewer's edit form takes one tag
-per line. The Kobo shows no subject for a book copied to it, so tags do
-not reach the device yet.
+per line. The Kobo shows no subject for a book copied to it, so sync
+makes one Kobo collection per tag instead.
 
 `tags` prints every tag with the number of books that carry it, in name
 order. `tags --json` prints the same list as an array of objects with
@@ -108,8 +108,10 @@ reading time in seconds as `time_spent`, and `finished_at`. `show` adds
 the sync that read it. A field the book does not have is left out. `words`
 prints an array of words, newest first, each with the word, the device
 serial, the book id and title, and the time it was looked up.
-`sync --dry-run --json` prints the device, the write gate, and the actions,
-each with its book title.
+`sync --dry-run --json` prints the device, the write gate, the actions,
+each with its book title, and the collection changes: per collection its
+`name`, whether sync makes it, the book ids it adds and removes, and
+whether sync deletes it.
 
 ## Viewer
 
@@ -163,9 +165,20 @@ Series and the author string show on the Kobo on the sync after the one that
 sent the book, because the firmware creates the book's row when it imports
 the file.
 
+Sync makes one Kobo collection per tag, named as the tag, and puts in it
+every book on the device that carries the tag. If a collection already
+has the tag's name, EpubSync manages it too. A library book without the
+matching tag leaves the collection. When no book carries the tag any
+more, sync removes the remaining library books and deletes the collection
+if it is empty. Collections that never matched a tag stay as they are.
+Store books in a collection stay there. If you remove a library book
+from its tag's collection on the Kobo, the next sync puts it back. The plan prints one `collection` line per collection that
+changes. `--no-collections` leaves the collections as they are.
+
 Every write to the Kobo database is gated on its `dbversion`. On a version
-the app has not been run against, sync skips replacements and row updates
-and says so. `--allow-newer-firmware` runs them anyway.
+the app has not been run against, sync skips replacements, row updates,
+and collection changes and says so. `--allow-newer-firmware` runs them
+anyway.
 
 ## Eject
 

@@ -8,14 +8,14 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use epubsync_core::config::{self, Config};
-use epubsync_core::device::{Action, Device, ReadStatus, RowUpdate};
+use epubsync_core::device::{Action, Collection, Device, ReadStatus, RowUpdate};
 use epubsync_core::kobo::eject::Ejected;
 use epubsync_core::kobo::{self, Kobo};
 use epubsync_core::library::{Book, Field, HistoryRow, ImportOutcome, Library, ProgressRow};
 use epubsync_core::metadata::{Author, Metadata, Series, clean_tags, format_series_number};
 use epubsync_core::query::{Filter, Query, Sort, SortKey, tag_counts};
 use epubsync_core::sort_name::sort_name;
-use epubsync_core::sync::{self as core_sync, Gate};
+use epubsync_core::sync::{self as core_sync, Books, Gate};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -131,6 +131,9 @@ enum Command {
         /// Run the deletes without asking
         #[arg(long, short = 'y')]
         yes: bool,
+        /// Leave the Kobo collections as they are. Without it, sync makes one collection per tag
+        #[arg(long)]
+        no_collections: bool,
         /// Print the plan as a JSON object. Needs --dry-run
         #[arg(long, requires = "dry_run")]
         json: bool,
@@ -296,6 +299,7 @@ fn run(command: Command) -> Result<()> {
             device,
             allow_newer_firmware,
             yes,
+            no_collections,
             json,
         } => sync(
             &config,
@@ -304,6 +308,7 @@ fn run(command: Command) -> Result<()> {
                 device,
                 allow_newer_firmware,
                 yes,
+                no_collections,
                 json,
             },
         ),
@@ -748,6 +753,7 @@ struct SyncFlags {
     device: Option<PathBuf>,
     allow_newer_firmware: bool,
     yes: bool,
+    no_collections: bool,
     /// Print the plan as JSON. Clap makes it require `dry_run`.
     json: bool,
 }
@@ -762,6 +768,7 @@ struct PlanJson<'a> {
     actions: Vec<ActionJson<'a>>,
     /// The replacements sync holds back while the write gate is closed.
     skipped: Vec<ActionJson<'a>>,
+    collections: &'a [Collection],
 }
 
 #[derive(Serialize)]
@@ -789,7 +796,12 @@ fn action_json<'a>(lib: &Library, action: &'a Action) -> Result<ActionJson<'a>> 
     Ok(ActionJson { action, title })
 }
 
-fn plan_json<'a>(lib: &Library, kobo: &'a Kobo, gate: &'a Gate) -> Result<PlanJson<'a>> {
+fn plan_json<'a>(
+    lib: &Library,
+    kobo: &'a Kobo,
+    gate: &'a Gate,
+    collections: &'a [Collection],
+) -> Result<PlanJson<'a>> {
     let (write_gate, actions, skipped) = match gate {
         Gate::Open(actions) => (None, actions, &[][..]),
         Gate::Closed {
@@ -813,7 +825,33 @@ fn plan_json<'a>(lib: &Library, kobo: &'a Kobo, gate: &'a Gate) -> Result<PlanJs
             .iter()
             .map(|a| action_json(lib, a))
             .collect::<Result<_>>()?,
+        collections,
     })
+}
+
+fn collection_line(change: &Collection) -> String {
+    let mut parts = Vec::new();
+    if change.make {
+        parts.push("make".to_string());
+    }
+    if !change.add.is_empty() {
+        parts.push(format!("add {}", books(change.add.len())));
+    }
+    if !change.remove.is_empty() {
+        parts.push(format!("take off {}", books(change.remove.len())));
+    }
+    if change.delete {
+        parts.push("delete when empty".to_string());
+    }
+    format!("collection  {}: {}", change.name, parts.join(", "))
+}
+
+fn books(n: usize) -> String {
+    if n == 1 {
+        "1 book".to_string()
+    } else {
+        format!("{n} books")
+    }
 }
 
 fn sync(config: &Config, flags: SyncFlags) -> Result<()> {
@@ -830,12 +868,17 @@ fn sync(config: &Config, flags: SyncFlags) -> Result<()> {
     }
 
     let mut gate = core_sync::gate(core_sync::plan(&lib, &kobo)?, &kobo);
+    let collections = if flags.no_collections {
+        Vec::new()
+    } else {
+        core_sync::plan_collections(&lib, &kobo, Books::Library)?
+    };
     if flags.json {
-        return print_json(&plan_json(&lib, &kobo, &gate)?);
+        return print_json(&plan_json(&lib, &kobo, &gate, &collections)?);
     }
     match &gate {
         Gate::Open(actions) => {
-            if actions.is_empty() {
+            if actions.is_empty() && collections.is_empty() {
                 println!("nothing to do");
             }
             for action in actions {
@@ -855,6 +898,9 @@ fn sync(config: &Config, flags: SyncFlags) -> Result<()> {
                 println!("skipped: {}", action_line(&lib, action)?);
             }
         }
+    }
+    for change in &collections {
+        println!("{}", collection_line(change));
     }
     let (Gate::Open(actions) | Gate::Closed { kept: actions, .. }) = &mut gate;
     if flags.dry_run {
@@ -906,6 +952,11 @@ fn sync(config: &Config, flags: SyncFlags) -> Result<()> {
                     println!("series appears on the next sync for {id}")
                 }
                 RowUpdate::NoRow | RowUpdate::Unchanged => {}
+            }
+        }
+        if !flags.no_collections {
+            for change in core_sync::update_collections(&mut lib, &mut kobo)? {
+                println!("updated the collection {}", change.name);
             }
         }
     }
