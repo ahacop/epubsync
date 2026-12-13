@@ -243,6 +243,15 @@ fn wanted_collections(
         for tag in book.metadata.tags {
             wanted.entry(tag).or_default().insert(book.id);
         }
+        let Some(words) = book.stats.word_count else {
+            continue;
+        };
+        for length in library.lengths.iter().filter(|l| l.holds(words)) {
+            wanted
+                .entry(length.name.clone())
+                .or_default()
+                .insert(book.id);
+        }
     }
     Ok(wanted)
 }

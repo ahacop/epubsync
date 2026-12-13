@@ -20,6 +20,7 @@ fn setup() -> Setup {
     let lib = Library::init(&root.join("library")).unwrap();
     let config = Config {
         library: lib.folder.clone(),
+        lengths: None,
     };
     drop(lib);
     Setup {

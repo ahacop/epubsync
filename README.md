@@ -50,7 +50,8 @@ epubsync list --json                # the same data as JSON, for a script
 
 The library is one folder. It holds every book as `<id>.kepub.epub` and the
 database `library.sqlite`. Copy the folder to back it up. The config file
-holds the folder path and lives in the XDG config directory.
+holds the folder path and, if you set them, the word count ranges that
+sync makes collections from. It lives in the XDG config directory.
 
 `list` prints the books in id order. A word after `list` keeps only the books
 with that text in the title, an author name, the series name, or a tag, as
@@ -174,6 +175,38 @@ if it is empty. Collections that never matched a tag stay as they are.
 Store books in a collection stay there. If you remove a library book
 from its tag's collection on the Kobo, the next sync puts it back. The plan prints one `collection` line per collection that
 changes. `--no-collections` leaves the collections as they are.
+
+Sync also makes one collection per word count range, by the same rules,
+so the Kobo can list the books by length. A book is in a range when its
+word count is at least `from` and less than `below`. The ranges are
+worked out at sync from the word counts and are not tags: no book file
+changes. With nothing in the config, the ranges are these eight:
+
+| Collection | Words |
+|---|---|
+| `length-1-short-story` | under 7,500 |
+| `length-2-novelette` | 7,500 to 17,500 |
+| `length-3-novella` | 17,500 to 40,000 |
+| `length-4-short-novel` | 40,000 to 70,000 |
+| `length-5-novel` | 70,000 to 100,000 |
+| `length-6-long-novel` | 100,000 to 150,000 |
+| `length-7-very-long-novel` | 150,000 to 250,000 |
+| `length-8-epic` | 250,000 and over |
+
+To set your own, put one `[[length]]` table per range at the end of the
+config file. Ranges can overlap and can leave gaps. A range with the name
+of a tag gives one collection that holds both sets of books. The line
+`length = []` in place of the tables turns the ranges off.
+
+```toml
+[[length]]
+name = "one-sitting"
+below = 20000
+
+[[length]]
+name = "doorstop"
+from = 200000
+```
 
 Every write to the Kobo database is gated on its `dbversion`. On a version
 the app has not been run against, sync skips replacements, row updates,

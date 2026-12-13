@@ -158,8 +158,15 @@ the first edit that fails, and a second run renames the rest.
 `kepub.rs` calls `KepubConvert` from the Go archive. `build.rs` compiles
 that archive, and the crate declares `links = "kepubshim"`.
 
-`config.rs` reads one key, the library path, from the XDG config file or
-from the path in `EPUBSYNC_CONFIG`. Tests set that variable to a temp file.
+`config.rs` reads the library path and the `[[length]]` tables from the
+XDG config file or from the path in `EPUBSYNC_CONFIG`. Tests set that
+variable to a temp file. A `Length` is a collection name with a `from`, a
+`below`, or both, and `Length::holds` says whether a word count is in it.
+`Config::lengths` gives the tables, or the eight ranges of
+`default_lengths` when the file has none. `Library::open` copies them
+into `Library.lengths`, and `sync::wanted_collections` adds each range
+that holds a sent book to the collections sync makes, next to the tags.
+A book with no word count is in no range.
 
 ### Tests that fake a Kobo
 

@@ -222,6 +222,7 @@ fn run(command: Command) -> Result<()> {
         let lib = Library::init(folder)?;
         let config = Config {
             library: lib.folder.clone(),
+            lengths: None,
         };
         config::save(&config_path, &config)?;
         println!("created the library at {}", lib.folder.display());

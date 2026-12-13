@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use rusqlite_migration::{M, Migrations};
 use serde::Serialize;
 
-use crate::config::Config;
+use crate::config::{Config, Length};
 use crate::cover::Cover;
 use crate::device::ReadStatus;
 use crate::metadata::{Author, Metadata, Series, clean_tags};
@@ -35,6 +35,9 @@ const LOCK_NAME: &str = "lock";
 pub struct Library {
     pub folder: PathBuf,
     pub db: Connection,
+    /// The word count ranges from the config. Sync makes one Kobo
+    /// collection per range.
+    pub lengths: Vec<Length>,
     /// The exclusive lock on the lock file. It is released when the
     /// Library drops, at the end of the command.
     _lock: File,
@@ -100,7 +103,10 @@ impl Library {
         if folder.join(DB_NAME).exists() {
             bail!("{} already holds a library", folder.display());
         }
-        let config = Config { library: folder };
+        let config = Config {
+            library: folder,
+            lengths: None,
+        };
         let lib = Library::open(&config)?;
         Ok(lib)
     }
@@ -141,6 +147,7 @@ impl Library {
         let mut library = Library {
             folder,
             db,
+            lengths: config.lengths(),
             _lock: lock_file,
         };
         library.fill_tags()?;

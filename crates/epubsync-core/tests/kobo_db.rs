@@ -569,6 +569,7 @@ fn shelf_entries(root: &Path) -> Vec<(String, String)> {
 
 fn tagged_library(dir: &Path) -> (Library, i64, i64) {
     let mut lib = Library::init(&dir.join("library")).unwrap();
+    lib.lengths.clear();
     let mut ids = Vec::new();
     for name in ["a.epub", "b.epub"] {
         let opf = common::SUBJECTS_OPF.replace("Candide", name);
@@ -775,4 +776,68 @@ fn collections_stay_as_they_are_behind_the_write_gate_and_without_a_database() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn sync_makes_a_collection_per_length_range_that_holds_a_book() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, a, b) = tagged_library(dir.path());
+    lib.db
+        .execute(
+            "UPDATE book_stats SET word_count = 30000 WHERE book_id = ?1",
+            [a],
+        )
+        .unwrap();
+    lib.db
+        .execute(
+            "UPDATE book_stats SET word_count = NULL WHERE book_id = ?1",
+            [b],
+        )
+        .unwrap();
+    lib.lengths = epubsync_core::config::default_lengths();
+    lib.lengths.push(epubsync_core::config::Length {
+        name: "satire".into(),
+        from: Some(30_000),
+        below: None,
+    });
+    let root = fake_kobo(dir.path(), "N1", TESTED);
+    let mut kobo = Kobo::at(&root).unwrap();
+    kobo.open_db(false).unwrap();
+    send_all(&mut lib, &mut kobo);
+    sync::update_collections(&mut lib, &mut kobo).unwrap();
+
+    let names: Vec<String> = shelf_rows(&root).into_iter().map(|s| s.0).collect();
+    assert_eq!(names, ["length-3-novella", "optimism-fiction", "satire"]);
+    let volume = |id: i64| kobo.volume_id(id);
+    assert_eq!(
+        shelf_entries(&root),
+        vec![
+            ("length-3-novella".to_string(), volume(a)),
+            ("optimism-fiction".to_string(), volume(a)),
+            ("satire".to_string(), volume(a)),
+            ("satire".to_string(), volume(b)),
+        ]
+    );
+
+    lib.db
+        .execute(
+            "UPDATE book_stats SET word_count = 300000 WHERE book_id = ?1",
+            [a],
+        )
+        .unwrap();
+    let done = sync::update_collections(&mut lib, &mut kobo).unwrap();
+    let changed: Vec<(&str, bool, bool)> = done
+        .iter()
+        .map(|c| (c.name.as_str(), c.make, c.delete))
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            ("length-8-epic", true, false),
+            ("length-3-novella", false, true)
+        ]
+    );
+    let names: Vec<String> = shelf_rows(&root).into_iter().map(|s| s.0).collect();
+    assert_eq!(names, ["length-8-epic", "optimism-fiction", "satire"]);
+    kobo.finish().unwrap();
 }

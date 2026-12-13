@@ -835,7 +835,7 @@ fn lists_and_renames_tags() {
 }
 
 #[test]
-fn sync_plans_and_makes_a_collection_per_tag() {
+fn sync_plans_and_makes_a_collection_per_tag_and_per_length_range() {
     let env = Env::new();
     env.init();
     let epub = write_epub(env.path(), "lhod.epub", OPF);
@@ -877,7 +877,9 @@ fn sync_plans_and_makes_a_collection_per_tag() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "collection  hainish: make, add 1 book\ncollection  winter: make, add 1 book\n",
+            "collection  hainish: make, add 1 book\n\
+             collection  length-1-short-story: make, add 1 book\n\
+             collection  winter: make, add 1 book\n",
         ));
     let plan = json_output(
         env.cmd()
@@ -887,6 +889,7 @@ fn sync_plans_and_makes_a_collection_per_tag() {
         plan["collections"],
         serde_json::json!([
             {"name": "hainish", "make": true, "add": [1], "remove": [], "delete": false},
+            {"name": "length-1-short-story", "make": true, "add": [1], "remove": [], "delete": false},
             {"name": "winter", "make": true, "add": [1], "remove": [], "delete": false},
         ])
     );
@@ -904,9 +907,11 @@ fn sync_plans_and_makes_a_collection_per_tag() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "updated the collection hainish\nupdated the collection winter\n",
+            "updated the collection hainish\n\
+             updated the collection length-1-short-story\n\
+             updated the collection winter\n",
         ));
-    assert_eq!(shelves(), 2);
+    assert_eq!(shelves(), 3);
 
     env.cmd()
         .args(["edit", "1", "--tag", "winter"])
@@ -918,6 +923,19 @@ fn sync_plans_and_makes_a_collection_per_tag() {
         .success()
         .stdout(predicate::str::contains(
             "collection  hainish: take off 1 book, delete when empty\n",
+        ));
+    assert_eq!(shelves(), 2);
+
+    let config = env.path().join("config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("length = []\n");
+    std::fs::write(&config, text).unwrap();
+    env.cmd()
+        .args(["sync", "--device", device])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "collection  length-1-short-story: take off 1 book, delete when empty\n",
         ));
     assert_eq!(shelves(), 1);
 }
