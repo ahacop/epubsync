@@ -103,6 +103,7 @@ fn record() -> Metadata {
                 sort: "Vess, Charles".into(),
             },
         ],
+        tags: Vec::new(),
         series: Some(Series {
             name: "Hainish Cycle".into(),
             number: Some(4.0),

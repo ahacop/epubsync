@@ -828,7 +828,7 @@ fn toolbar<'a>(open: &'a Open, shown: usize) -> Element<'a, Message> {
     let (count, placeholder) = match open.pane {
         Pane::Books => (
             filtered(open.books.len(), "book"),
-            Some("Filter by title, author, or series"),
+            Some("Filter by title, author, series, or tag"),
         ),
         Pane::Words => (
             filtered(open.words.len(), "word"),

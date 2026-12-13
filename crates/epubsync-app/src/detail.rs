@@ -113,6 +113,12 @@ fn body<'a>(open: &'a Open, book: &'a Book, selected: &'a Selected) -> Element<'
                 ),
                 None => ("Series", s.name.clone()),
             },
+            // One line per tag, because a tag can hold a comma.
+            Field::Tags(tags) => {
+                let lines = column(tags.iter().map(|t| text(t).size(12.5).into())).spacing(3);
+                meta = meta.push(field("Tags", lines));
+                continue;
+            }
             Field::WordCount(w) => ("Length", format!("{} words", format::thousands(w))),
             Field::ReadingEase(e) => ("Ease", format::reading_ease(e)),
         };

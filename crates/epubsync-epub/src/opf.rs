@@ -12,6 +12,8 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use roxmltree::{Document, Node, ParsingOptions};
 
+use crate::metadata::one_line;
+
 #[cfg(test)]
 mod tests;
 
@@ -84,6 +86,18 @@ impl Creator {
     }
 }
 
+/// One `dc:subject` with text in it, which the record holds as a tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subject {
+    pub value: String,
+    pub range: Range<usize>,
+    /// Every `meta` that refines the subject, such as the `authority` and
+    /// `term` pair Standard Ebooks writes. They leave the file with it. A
+    /// meta that another owned element holds, or an earlier subject with
+    /// the same id, is not listed here, so no range has two owners.
+    pub refinements: Vec<Range<usize>>,
+}
+
 /// The series elements in the form the file has.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SeriesForm {
@@ -138,6 +152,9 @@ pub struct Opf {
     pub creators: Vec<Creator>,
     pub publisher: Option<Element>,
     pub description: Option<Element>,
+    /// The `dc:subject` elements in file order. One with no text is left
+    /// out, so a write keeps it as it is.
+    pub subjects: Vec<Subject>,
     pub language: Option<String>,
     pub series: Option<Series>,
     /// The `meta property="schema:wordCount"` element, the form Standard
@@ -322,6 +339,17 @@ pub fn parse(path: &str, text: String) -> Result<Opf> {
     let description = dc_children(&metadata, "description")
         .next()
         .map(|n| element(&n, &text));
+    let mut subjects: Vec<Subject> = dc_children(&metadata, "subject")
+        .filter(|node| !node_text(node).is_empty())
+        .map(|node| Subject {
+            value: one_line(&node_text(&node)),
+            range: node.range(),
+            refinements: node
+                .attribute("id")
+                .map(|id| refinements(&metadata, id))
+                .unwrap_or_default(),
+        })
+        .collect();
     let language = dc_children(&metadata, "language")
         .next()
         .map(|n| node_text(&n));
@@ -349,6 +377,19 @@ pub fn parse(path: &str, text: String) -> Result<Opf> {
         .find('>')
         .map(|i| package.range().start + i)
         .ok_or_else(|| anyhow!("the package start tag has no end"))?;
+    let mut taken = owned_ranges(
+        title.as_ref(),
+        &creators,
+        publisher.as_ref(),
+        description.as_ref(),
+        &[],
+        series.as_ref(),
+        [word_count.as_ref(), reading_ease.as_ref()],
+    );
+    for subject in &mut subjects {
+        subject.refinements.retain(|r| !taken.contains(r));
+        taken.extend(subject.refinements.iter().cloned());
+    }
     // Inserts go after the last owned element. A file with no owned
     // element takes them just before the metadata close tag.
     let owned = owned_ranges(
@@ -356,6 +397,7 @@ pub fn parse(path: &str, text: String) -> Result<Opf> {
         &creators,
         publisher.as_ref(),
         description.as_ref(),
+        &subjects,
         series.as_ref(),
         [word_count.as_ref(), reading_ease.as_ref()],
     );
@@ -375,6 +417,7 @@ pub fn parse(path: &str, text: String) -> Result<Opf> {
         creators,
         publisher,
         description,
+        subjects,
         language,
         series,
         word_count,
@@ -398,6 +441,7 @@ impl Opf {
             &self.creators,
             self.publisher.as_ref(),
             self.description.as_ref(),
+            &self.subjects,
             self.series.as_ref(),
             [self.word_count.as_ref(), self.reading_ease.as_ref()],
         )
@@ -410,6 +454,7 @@ fn owned_ranges(
     creators: &[Creator],
     publisher: Option<&Element>,
     description: Option<&Element>,
+    subjects: &[Subject],
     series: Option<&Series>,
     stats: [Option<&Element>; 2],
 ) -> Vec<Range<usize>> {
@@ -425,6 +470,10 @@ fn owned_ranges(
     }
     for e in [publisher, description].into_iter().flatten() {
         ranges.push(e.range.clone());
+    }
+    for s in subjects {
+        ranges.push(s.range.clone());
+        ranges.extend(s.refinements.iter().cloned());
     }
     if let Some(s) = series {
         match &s.form {
@@ -508,6 +557,15 @@ fn refinement(metadata: &Node, id: &str, property: &str, text: &str) -> Option<E
                 && m.attribute("property") == Some(property)
         })
         .map(|m| element(&m, text))
+}
+
+/// The range of every `meta refines="#id"` child of `metadata`.
+fn refinements(metadata: &Node, id: &str) -> Vec<Range<usize>> {
+    let target = format!("#{id}");
+    metas(metadata)
+        .filter(|m| m.attribute("refines") == Some(target.as_str()))
+        .map(|m| m.range())
+        .collect()
 }
 
 /// The main title: the one refined with `title-type` "main", else the first.

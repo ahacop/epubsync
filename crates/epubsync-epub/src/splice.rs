@@ -5,6 +5,12 @@
 //! file lacks is inserted after the last owned element, in the indentation
 //! the file uses. A field the file has and the record lacks is removed
 //! together with the whitespace before it.
+//!
+//! Tags are matched to the `dc:subject` elements by value, not by place.
+//! A subject whose value is a tag of the record stays as it is. A subject
+//! whose value is no tag is removed with the metas that refine it. A tag
+//! no subject has is inserted after the last subject, or with the other
+//! inserts when the file has no subject.
 
 use std::ops::Range;
 
@@ -149,6 +155,44 @@ pub fn splice(opf: &Opf, record: &Metadata, stats: &Stats) -> String {
                 q = dc_name(opf, name)
             )),
             (None, None) => {}
+        }
+    }
+
+    // Tags, matched to the subjects by value.
+    for subject in &opf.subjects {
+        if !record.tags.contains(&subject.value) {
+            edits.push(remove(text, &subject.range));
+            for range in &subject.refinements {
+                edits.push(remove(text, range));
+            }
+        }
+    }
+    let mut new_tags: Vec<&String> = Vec::new();
+    for tag in &record.tags {
+        if !opf.subjects.iter().any(|s| &s.value == tag) && !new_tags.contains(&tag) {
+            new_tags.push(tag);
+        }
+    }
+    // The end of the run of subjects: the last subject or the last meta
+    // that refines one, whichever ends later.
+    let run_end = opf
+        .subjects
+        .iter()
+        .flat_map(|s| std::iter::once(&s.range).chain(&s.refinements))
+        .map(|r| r.end)
+        .max();
+    for tag in new_tags {
+        let subject = format!(
+            "<{q}>{}</{q}>",
+            escape_text(tag),
+            q = dc_name(opf, "subject")
+        );
+        match (run_end, opf.subjects.last()) {
+            (Some(end), Some(last)) => edits.push(Edit {
+                range: end..end,
+                text: format!("{}{subject}", indent_before(text, last.range.start)),
+            }),
+            _ => inserts.push(subject),
         }
     }
 

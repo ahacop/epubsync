@@ -53,9 +53,11 @@ database `library.sqlite`. Copy the folder to back it up. The config file
 holds the folder path and lives in the XDG config directory.
 
 `list` prints the books in id order. A word after `list` keeps only the books
-with that text in the title, an author name, or the series name, as the
-viewer's filter field does. `--title`, `--author`, and `--series` match one
-field each. `--reading`, `--finished`, and `--unread` keep the books in that
+with that text in the title, an author name, the series name, or a tag, as
+the viewer's filter field does. `--title`, `--author`, and `--series` match
+one field each. `--tag` keeps the books that carry that tag: the whole tag
+has to match, in any case, and a book has to carry every `--tag` given.
+`--reading`, `--finished`, and `--unread` keep the books in that
 state on the device they were read on last. `--sort` takes `id`, `title`,
 `author`, `series`, `words`, `ease`, `progress`, `last-read`, or
 `finished`. Several keys, as `--sort author,title`, break ties in turn, and
@@ -70,13 +72,23 @@ first saw it finished. The date stays while the book is opened again and
 moves when it is finished a second time.
 
 `edit` flags: `--title`, `--publisher`, `--description`, `--author "Name|Sort"`
-(repeat for several authors), `--series`, and `--series-number`.
+(repeat for several authors), `--tag` (repeat for several tags), `--series`,
+and `--series-number`. The `--tag` flags replace the book's tags, and
+`--tag ""` clears them.
+
+A tag is one `dc:subject` element in the book's file, which is where
+Calibre writes its tags and Standard Ebooks writes its subject headings.
+Import reads them, and an edit keeps the element of every tag that stays
+as it was. A tag can hold a comma, so `show` prints one `Tag` line per tag
+and the viewer's edit form takes one tag per line. The Kobo shows no
+subject for a book copied to it, so tags do not reach the device yet.
 
 `--json` on `list`, `show`, `words`, and `sync --dry-run` prints the same
 data as JSON, so a script can read it without splitting the text lines.
 `list` prints an array of books and `show` prints one book. A book is one
 flat object: `id`, `revision`, `title`, `authors` with a name and a sort
-name each, `series` with a name and a number, `publisher`, `description`,
+name each, `tags` as a list of strings, `series` with a name and a number,
+`publisher`, `description`,
 `word_count`, `reading_ease`, `file`, and `progress` with one entry per
 device: the serial, the percent, the status, the last read time, the
 reading time in seconds as `time_spent`, and `finished_at`. `show` adds
@@ -91,9 +103,9 @@ each with its book title.
 
 The viewer is a window that shows the library as a table with sortable
 columns and a filter. A click on a column header sorts by that column, and
-the filter field narrows the table by title, author, or series. A click on
-a row opens the book's details in a sidebar: its title, authors, series,
-publisher, description, reading progress per device with the finished date
+the filter field narrows the table by title, author, series, or tag. A
+click on a row opens the book's details in a sidebar: its title, authors,
+series, tags, publisher, description, reading progress per device with the finished date
 and the reading time, the words looked up in it, and file path. The table's
 Finished column holds the day a book was finished, and the status bar
 counts the books finished this year. The Words tab in the toolbar swaps the

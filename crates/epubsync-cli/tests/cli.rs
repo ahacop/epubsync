@@ -372,6 +372,7 @@ fn shows_one_book() {
             "revision": 1,
             "title": "The Left Hand of Darkness",
             "authors": [{"name": "Ursula K. Le Guin", "sort": "Le Guin, Ursula K."}],
+            "tags": [],
             "series": {"name": "Hainish Cycle", "number": 4.0},
             "publisher": "Ace",
             "description": "<p>A <em>human</em> envoy.</p>",
@@ -455,6 +456,7 @@ fn lists_progress_and_words() {
             "revision": 1,
             "title": "The Left Hand of Darkness",
             "authors": [{"name": "Ursula K. Le Guin", "sort": "Le Guin, Ursula K."}],
+            "tags": [],
             "series": {"name": "Hainish Cycle", "number": 4.0},
             "word_count": 1,
             "file": env.path().join("library/1.kepub.epub").to_str().unwrap(),
@@ -703,4 +705,80 @@ fn eject_skips_a_folder_that_is_not_a_volume() {
         .stdout(predicate::str::contains(
             "not a mounted volume; nothing to eject",
         ));
+}
+
+#[test]
+fn edits_shows_and_filters_by_tags() {
+    let env = library_of_three();
+    env.cmd()
+        .args(["edit", "1", "--tag", "Short", "--tag", "Gethen, planet"])
+        .assert()
+        .success();
+    env.cmd()
+        .args(["edit", "3", "--tag", "Short stories", "--tag", "short"])
+        .assert()
+        .success();
+
+    env.cmd()
+        .args(["show", "1"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Tag        Short\nTag        Gethen, planet\n",
+        ));
+    let book = json_output(env.cmd().args(["show", "1", "--json"]));
+    assert_eq!(book["tags"], serde_json::json!(["Short", "Gethen, planet"]));
+    let book = json_output(env.cmd().args(["show", "2", "--json"]));
+    assert_eq!(book["tags"], serde_json::json!([]));
+
+    let ids = |args: &[&str]| -> Vec<i64> {
+        json_output(env.cmd().arg("list").arg("--json").args(args))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["id"].as_i64().unwrap())
+            .collect()
+    };
+    // A tag rule takes the whole tag, in any case.
+    assert_eq!(ids(&["--tag", "short"]), [1, 3]);
+    assert_eq!(ids(&["--tag", "short", "--tag", "short stories"]), [3]);
+    assert!(ids(&["--tag", "gethen"]).is_empty());
+    // The text takes a part of a tag.
+    assert_eq!(ids(&["gethen"]), [1]);
+
+    // An empty tag clears the list, and the file loses its subjects.
+    env.cmd()
+        .args(["edit", "1", "--tag", ""])
+        .assert()
+        .success();
+    assert_eq!(ids(&["--tag", "short"]), [3]);
+}
+
+#[test]
+fn the_editor_file_holds_the_tags() {
+    let env = Env::new();
+    env.init();
+    let epub = write_epub(env.path(), "lhod.epub", OPF);
+    env.cmd()
+        .args(["import", epub.to_str().unwrap()])
+        .assert()
+        .success();
+
+    // An "editor" that puts two tags in the empty list.
+    let editor = env.path().join("editor.sh");
+    std::fs::write(
+        &editor,
+        "#!/bin/sh\nsed -i.bak 's/^tags = \\[\\]/tags = [\"Winter\", \"Envoys\"]/' \"$1\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    env.cmd()
+        .env("EDITOR", editor.to_str().unwrap())
+        .args(["edit", "1"])
+        .assert()
+        .success();
+    let book = json_output(env.cmd().args(["show", "1", "--json"]));
+    assert_eq!(book["tags"], serde_json::json!(["Winter", "Envoys"]));
 }

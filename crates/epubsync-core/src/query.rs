@@ -64,11 +64,15 @@ impl Default for Sort {
 /// regard to case, and a text that is empty or only spaces is not applied.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
-    /// Text in the title, in an author's name, or in the series name.
+    /// Text in the title, in an author's name, in the series name, or in
+    /// a tag.
     pub text: String,
     pub title: String,
     pub author: String,
     pub series: String,
+    /// Tags the book has to carry, every one of them. A tag here matches
+    /// a whole tag of the book and not a part of one.
+    pub tags: Vec<String>,
     pub status: Option<ReadStatus>,
 }
 
@@ -78,6 +82,7 @@ impl Filter {
         [&self.text, &self.title, &self.author, &self.series]
             .iter()
             .all(|t| t.trim().is_empty())
+            && self.tags.iter().all(|t| t.trim().is_empty())
             && self.status.is_none()
     }
 }
@@ -172,6 +177,7 @@ struct Needles {
     title: Option<String>,
     author: Option<String>,
     series: Option<String>,
+    tags: Vec<String>,
     status: Option<ReadStatus>,
 }
 
@@ -183,6 +189,7 @@ impl Needles {
             title: needle(&filter.title),
             author: needle(&filter.author),
             series: needle(&filter.series),
+            tags: filter.tags.iter().filter_map(|t| needle(t)).collect(),
             status: filter.status,
         }
     }
@@ -196,12 +203,15 @@ impl Needles {
                 .as_ref()
                 .is_some_and(|s| s.name.to_lowercase().contains(n))
         };
+        let tags: Vec<String> = m.tags.iter().map(|t| t.to_lowercase()).collect();
+        let in_tag = |n: &str| tags.iter().any(|t| t.contains(n));
         self.text
             .as_deref()
-            .is_none_or(|n| in_title(n) || in_author(n) || in_series(n))
+            .is_none_or(|n| in_title(n) || in_author(n) || in_series(n) || in_tag(n))
             && self.title.as_deref().is_none_or(in_title)
             && self.author.as_deref().is_none_or(in_author)
             && self.series.as_deref().is_none_or(in_series)
+            && self.tags.iter().all(|n| tags.contains(n))
             && self.status.is_none_or(|s| status(progress, book.id) == s)
     }
 }
@@ -584,6 +594,33 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_rule_matches_a_whole_tag_and_the_text_matches_a_part() {
+        let (mut books, progress) = library();
+        books[0].metadata.tags = vec!["Clergy -- Fiction".into(), "Short".into()];
+        books[1].metadata.tags = vec!["Short stories".into()];
+        let ids = |filter: Filter| -> Vec<i64> {
+            filtered(filter)
+                .select(&books, &progress)
+                .iter()
+                .map(|b| b.id)
+                .collect()
+        };
+        let tags = |tags: &[&str]| Filter {
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            ..Filter::default()
+        };
+        assert_eq!(ids(tags(&[" short "])), vec![1]);
+        assert_eq!(ids(tags(&["SHORT", "clergy -- fiction"])), vec![1]);
+        assert!(ids(tags(&["short", "short stories"])).is_empty());
+        assert_eq!(ids(tags(&["  "])), vec![1, 2, 3]);
+        let text = Filter {
+            text: "short".into(),
+            ..Filter::default()
+        };
+        assert_eq!(ids(text), vec![1, 2]);
+    }
+
+    #[test]
     fn status_uses_the_latest_row_and_counts_no_row_as_unread() {
         let with = |s| {
             filtered(Filter {
@@ -602,6 +639,13 @@ mod tests {
         assert!(
             Filter {
                 text: "  ".into(),
+                ..Filter::default()
+            }
+            .is_empty()
+        );
+        assert!(
+            !Filter {
+                tags: vec!["short".into()],
                 ..Filter::default()
             }
             .is_empty()

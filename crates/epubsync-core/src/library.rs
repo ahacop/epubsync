@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::config::Config;
 use crate::cover::Cover;
 use crate::device::ReadStatus;
-use crate::metadata::{Author, Metadata, Series};
+use crate::metadata::{Author, Metadata, Series, clean_tags};
 use crate::sort_name::sort_name;
 use crate::stats::Engines;
 pub use crate::stats::Stats;
@@ -26,6 +26,7 @@ const BOOKS_AUTOINCREMENT_SQL: &str = include_str!("migrations/2-books-autoincre
 const DELETED_BOOKS_SQL: &str = include_str!("migrations/3-deleted-books.sql");
 const PROGRESS_HISTORY_SQL: &str = include_str!("migrations/4-progress-history.sql");
 const COVERS_SQL: &str = include_str!("migrations/5-covers.sql");
+const TAGS_SQL: &str = include_str!("migrations/6-tags.sql");
 const DB_NAME: &str = "library.sqlite";
 const LOCK_NAME: &str = "lock";
 
@@ -55,6 +56,8 @@ pub struct Book {
 pub enum Field<'a> {
     Publisher(&'a str),
     Series(&'a Series),
+    /// The tags, when the book has at least one.
+    Tags(&'a [String]),
     WordCount(u64),
     ReadingEase(f64),
 }
@@ -67,6 +70,7 @@ impl Book {
         [
             m.publisher.as_deref().map(Field::Publisher),
             m.series.as_ref().map(Field::Series),
+            (!m.tags.is_empty()).then_some(Field::Tags(&m.tags)),
             self.stats.word_count.map(Field::WordCount),
             self.stats.reading_ease.map(Field::ReadingEase),
         ]
@@ -132,11 +136,12 @@ impl Library {
             .to_latest(&mut db)
             .context("migrate the database")?;
         db.execute_batch("PRAGMA foreign_keys = ON;")?;
-        let library = Library {
+        let mut library = Library {
             folder,
             db,
             _lock: lock_file,
         };
+        library.fill_tags()?;
         library.fill_covers()?;
         Ok(library)
     }
@@ -254,6 +259,35 @@ impl Library {
         Ok(())
     }
 
+    /// Reads the subjects of each book in `tags_pending` out of its file
+    /// into `book_tags` and takes the book off the list. `Library::open`
+    /// calls it, so a book imported before the library held tags gets
+    /// the tags of its file on the first open after the upgrade, before
+    /// any edit can write an empty list over them. The revision stays,
+    /// because the file does not change.
+    ///
+    /// A book whose file does not open stays on the list, and each open
+    /// tries it again.
+    fn fill_tags(&mut self) -> Result<()> {
+        let mut stmt = self.db.prepare("SELECT book_id FROM tags_pending")?;
+        let ids: Vec<i64> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
+        for id in ids {
+            let Ok(epub) = Epub::open(&self.book_path(id)) else {
+                continue;
+            };
+            let (record, _) = epub.metadata(sort_name);
+            let tx = self.db.transaction()?;
+            tx.execute("DELETE FROM book_tags WHERE book_id = ?1", [id])?;
+            insert_tags(&tx, id, &record.tags)?;
+            tx.execute("DELETE FROM tags_pending WHERE book_id = ?1", [id])?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
     /// The cover the library holds for a book. A book with no row gives
     /// `Cover::Unknown`. It reads one row, writes nothing, and opens no
     /// file, so a display can call it while it draws. The error is a
@@ -310,6 +344,7 @@ impl Library {
         )?;
         let id = tx.last_insert_rowid();
         insert_authors(&tx, id, &record.authors)?;
+        insert_tags(&tx, id, &record.tags)?;
         insert_stats(&tx, id, stats)?;
         tx.commit()?;
         Ok(id)
@@ -328,6 +363,7 @@ impl Library {
         for book in rows {
             let mut book = book?;
             book.metadata.authors = self.authors(book.id)?;
+            book.metadata.tags = read_tags(&self.db, book.id)?;
             books.push(book);
         }
         Ok(books)
@@ -343,9 +379,34 @@ impl Library {
 
     /// Updates the row, adds 1 to the revision, then writes the record into
     /// the file, in that order. The stats are written as stored, which is
-    /// what the file holds.
+    /// what the file holds. The tags go through `clean_tags` first.
+    ///
+    /// A book still in `tags_pending` has subjects in its file that no
+    /// caller has seen, so the record cannot mean to remove them. The
+    /// edit reads them from the file, puts them before the record's tags,
+    /// and takes the book off the list. A file that does not open fails
+    /// the edit before the row changes.
     pub fn edit(&mut self, id: i64, record: &Metadata) -> Result<()> {
         let stats = self.get(id)?.stats;
+        let pending = self
+            .db
+            .query_row(
+                "SELECT 1 FROM tags_pending WHERE book_id = ?1",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        let mut tags = Vec::new();
+        if pending {
+            let (file, _) = Epub::open(&self.book_path(id))?.metadata(sort_name);
+            tags = file.tags;
+        }
+        tags.extend(record.tags.iter().cloned());
+        let record = &Metadata {
+            tags: clean_tags(&tags),
+            ..record.clone()
+        };
         let tx = self.db.transaction()?;
         tx.execute(
             "UPDATE books SET revision = revision + 1, title = ?2, series = ?3, series_number = ?4,
@@ -361,13 +422,16 @@ impl Library {
         )?;
         tx.execute("DELETE FROM book_authors WHERE book_id = ?1", [id])?;
         insert_authors(&tx, id, &record.authors)?;
+        tx.execute("DELETE FROM book_tags WHERE book_id = ?1", [id])?;
+        insert_tags(&tx, id, &record.tags)?;
+        tx.execute("DELETE FROM tags_pending WHERE book_id = ?1", [id])?;
         tx.commit()?;
         self.write_file(id, record, &stats)
     }
 
     /// Deletes the file, its `sent` rows, and its cover, then sets
-    /// `deleted_at` on the book row. The row, its authors, its stats, and
-    /// its progress history stay, so the book's word rows and history rows
+    /// `deleted_at` on the book row. The row, its authors, its tags, its
+    /// stats, and its progress history stay, so the book's word rows and history rows
     /// still have a title.
     pub fn remove(&mut self, id: i64) -> Result<()> {
         self.get(id)?;
@@ -400,6 +464,7 @@ fn migrations() -> Migrations<'static> {
         M::up(DELETED_BOOKS_SQL).foreign_key_check(),
         M::up(PROGRESS_HISTORY_SQL).foreign_key_check(),
         M::up(COVERS_SQL),
+        M::up(TAGS_SQL),
     ])
 }
 
@@ -418,7 +483,14 @@ fn read_book(db: &Connection, id: i64) -> Result<Book> {
         .optional()?
         .ok_or_else(|| anyhow!("no book with id {id}"))?;
     book.metadata.authors = read_authors(db, id)?;
+    book.metadata.tags = read_tags(db, id)?;
     Ok(book)
+}
+
+fn read_tags(db: &Connection, id: i64) -> Result<Vec<String>> {
+    let mut stmt = db.prepare("SELECT tag FROM book_tags WHERE book_id = ?1 ORDER BY position")?;
+    let rows = stmt.query_map([id], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 fn read_authors(db: &Connection, id: i64) -> Result<Vec<Author>> {
@@ -433,8 +505,9 @@ fn read_authors(db: &Connection, id: i64) -> Result<Vec<Author>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// A `books` row joined to its `book_stats` row as a Book with no authors.
-/// The caller fills them in from `book_authors`.
+/// A `books` row joined to its `book_stats` row as a Book with no authors
+/// and no tags. The caller fills them in from `book_authors` and
+/// `book_tags`.
 fn book_from_row(row: &rusqlite::Row) -> rusqlite::Result<Book> {
     let series_name: Option<String> = row.get(3)?;
     let series_number: Option<f64> = row.get(4)?;
@@ -444,6 +517,7 @@ fn book_from_row(row: &rusqlite::Row) -> rusqlite::Result<Book> {
         metadata: Metadata {
             title: row.get(2)?,
             authors: Vec::new(),
+            tags: Vec::new(),
             series: series_name.map(|name| Series {
                 name,
                 number: series_number,
@@ -475,6 +549,16 @@ fn insert_authors(tx: &Transaction, id: i64, authors: &[Author]) -> Result<()> {
         tx.execute(
             "INSERT INTO book_authors (book_id, position, name, sort) VALUES (?1, ?2, ?3, ?4)",
             params![id, position as i64, author.name, author.sort],
+        )?;
+    }
+    Ok(())
+}
+
+fn insert_tags(tx: &Transaction, id: i64, tags: &[String]) -> Result<()> {
+    for (position, tag) in tags.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO book_tags (book_id, position, tag) VALUES (?1, ?2, ?3)",
+            params![id, position as i64, tag],
         )?;
     }
     Ok(())

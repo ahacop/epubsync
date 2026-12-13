@@ -12,7 +12,7 @@ use epubsync_core::device::{Action, Device, ReadStatus, RowUpdate};
 use epubsync_core::kobo::eject::Ejected;
 use epubsync_core::kobo::{self, Kobo};
 use epubsync_core::library::{Book, Field, HistoryRow, ImportOutcome, Library, ProgressRow};
-use epubsync_core::metadata::{Author, Metadata, Series, format_series_number};
+use epubsync_core::metadata::{Author, Metadata, Series, clean_tags, format_series_number};
 use epubsync_core::query::{Filter, Query, Sort, SortKey};
 use epubsync_core::sort_name::sort_name;
 use epubsync_core::sync::{self as core_sync, Gate};
@@ -42,7 +42,7 @@ enum Command {
     },
     /// List the books with their id, metadata, and progress per device
     List {
-        /// Show only the books with this text in the title, an author name, or the series name
+        /// Show only the books with this text in the title, an author name, the series name, or a tag
         text: Option<String>,
         /// Show only the books with this text in the title
         #[arg(long)]
@@ -53,6 +53,9 @@ enum Command {
         /// Show only the books with this text in the series name
         #[arg(long)]
         series: Option<String>,
+        /// Show only the books that carry this tag. The whole tag has to match, in any case. Repeat for several, and a book has to carry every one
+        #[arg(long = "tag")]
+        tags: Vec<String>,
         /// Show only the books being read, by the progress row read last
         #[arg(long, group = "status")]
         reading: bool,
@@ -99,6 +102,9 @@ enum Command {
         /// An author as "Name" or "Name|Sort name". Repeat for several. Replaces the list
         #[arg(long = "author")]
         authors: Vec<String>,
+        /// A tag. Repeat for several. Replaces the list, and an empty one clears it
+        #[arg(long = "tag")]
+        tags: Vec<String>,
         #[arg(long)]
         series: Option<String>,
         #[arg(long)]
@@ -213,6 +219,7 @@ fn run(command: Command) -> Result<()> {
             title,
             author,
             series,
+            tags,
             reading,
             finished,
             unread,
@@ -235,6 +242,7 @@ fn run(command: Command) -> Result<()> {
                     title: title.unwrap_or_default(),
                     author: author.unwrap_or_default(),
                     series: series.unwrap_or_default(),
+                    tags,
                     status,
                 },
                 sort: Sort {
@@ -252,6 +260,7 @@ fn run(command: Command) -> Result<()> {
             publisher,
             description,
             authors,
+            tags,
             series,
             series_number,
         } => {
@@ -260,6 +269,7 @@ fn run(command: Command) -> Result<()> {
                 publisher,
                 description,
                 authors,
+                tags,
                 series,
                 series_number,
             };
@@ -417,20 +427,24 @@ fn show(config: &Config, id: i64, json: bool) -> Result<()> {
     for author in &m.authors {
         lines.push(("Author", format!("{} (sort: {})", author.name, author.sort)));
     }
-    lines.extend(book.fields().into_iter().map(|f| match f {
-        Field::Publisher(p) => ("Publisher", p.to_string()),
-        // A series can have no number: a file with a series name and no
-        // index, or an edit that sets `--series` alone.
-        Field::Series(s) => match s.number {
-            Some(n) => (
-                "Series",
-                format!("{}, book {}", s.name, format_series_number(n)),
-            ),
-            None => ("Series", s.name.clone()),
-        },
-        Field::WordCount(w) => ("Words", w.to_string()),
-        Field::ReadingEase(e) => ("Ease", format!("{e:.0}")),
-    }));
+    for f in book.fields() {
+        match f {
+            Field::Publisher(p) => lines.push(("Publisher", p.to_string())),
+            // A series can have no number: a file with a series name and
+            // no index, or an edit that sets `--series` alone.
+            Field::Series(s) => lines.push(match s.number {
+                Some(n) => (
+                    "Series",
+                    format!("{}, book {}", s.name, format_series_number(n)),
+                ),
+                None => ("Series", s.name.clone()),
+            }),
+            // One line per tag, because a tag can hold a comma.
+            Field::Tags(tags) => lines.extend(tags.iter().map(|t| ("Tag", t.clone()))),
+            Field::WordCount(w) => lines.push(("Words", w.to_string())),
+            Field::ReadingEase(e) => lines.push(("Ease", format!("{e:.0}"))),
+        }
+    }
     lines.push(("Revision", book.revision.to_string()));
     lines.push(("File", lib.book_path(id).display().to_string()));
     if progress.is_empty() {
@@ -540,6 +554,7 @@ struct EditFlags {
     publisher: Option<String>,
     description: Option<String>,
     authors: Vec<String>,
+    tags: Vec<String>,
     series: Option<String>,
     series_number: Option<f64>,
 }
@@ -550,6 +565,7 @@ impl EditFlags {
             && self.publisher.is_none()
             && self.description.is_none()
             && self.authors.is_empty()
+            && self.tags.is_empty()
             && self.series.is_none()
             && self.series_number.is_none()
     }
@@ -594,6 +610,9 @@ fn apply_flags(mut record: Metadata, flags: EditFlags) -> Result<Metadata> {
             })
             .collect();
     }
+    if !flags.tags.is_empty() {
+        record.tags = clean_tags(&flags.tags);
+    }
     if let Some(name) = flags.series {
         if name.is_empty() {
             record.series = None;
@@ -617,6 +636,7 @@ fn apply_flags(mut record: Metadata, flags: EditFlags) -> Result<Metadata> {
 
 const EDIT_HEADER: &str = "# Edit the fields and save. An empty file cancels.
 # authors is a list of tables with name and sort. series has name and number.
+# tags is a list of strings, and an empty list clears the tags.
 # Remove the series, publisher, or description block to clear the field.
 # The description is written into the file as it is, HTML included.
 

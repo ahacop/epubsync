@@ -39,6 +39,7 @@ fn changed(opf: &Opf) -> Metadata {
     }
     m.publisher = m.publisher.map(|p| format!("{p} <Press>"));
     m.description = m.description.map(|d| format!("{d} Now with more."));
+    m.tags.push("Short & sweet".into());
     m
 }
 
@@ -204,6 +205,7 @@ fn inserts_missing_fields_into_a_bare_epub2_file() {
         }),
         publisher: Some("Cramer".into()),
         description: Some("Tout est pour le mieux & co.".into()),
+        tags: Vec::new(),
     };
     let spliced = splice(&before, &new, &Stats::from_opf(&before));
     assert!(spliced.contains(r#"<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="2.0" xmlns:opf="http://www.idpf.org/2007/opf">"#), "{spliced}");
@@ -367,4 +369,133 @@ fn inserts_the_word_count_and_reading_ease_into_a_file_that_has_none() {
     assert!(spliced.contains(r#"<meta property="schema:wordCount">13</meta>"#));
     assert!(!spliced.contains("educationalLevel"), "{spliced}");
     assert_eq!(Stats::from_opf(&parse(&spliced)), stats);
+}
+
+#[test]
+fn a_tag_that_stays_keeps_its_subject_and_refinements_byte_for_byte() {
+    let before = parse(common::SUBJECTS_OPF);
+    let new = record(&before);
+    assert_eq!(new.tags, vec!["Satire", "Optimism -- Fiction"]);
+    let spliced = splice(&before, &new, &Stats::from_opf(&before));
+    assert_eq!(spliced, common::SUBJECTS_OPF);
+}
+
+#[test]
+fn a_new_tag_goes_after_the_run_of_subjects() {
+    let before = parse(common::SUBJECTS_OPF);
+    let mut new = record(&before);
+    new.tags.push("Under 20,000 words".into());
+    new.tags.push("Q&A".into());
+    let spliced = splice(&before, &new, &Stats::from_opf(&before));
+    let expected = concat!(
+        "\t\t<meta property=\"term\" refines=\"#subject-2\">sh2008108619</meta>\n",
+        "\t\t<dc:subject>Under 20,000 words</dc:subject>\n",
+        "\t\t<dc:subject>Q&amp;A</dc:subject>\n",
+        "\t\t<dc:subject/>\n",
+    );
+    assert!(spliced.contains(expected), "{spliced}");
+    assert_eq!(record(&parse(&spliced)), new);
+}
+
+#[test]
+fn a_removed_tag_takes_its_subject_and_refinements_out() {
+    let before = parse(common::SUBJECTS_OPF);
+    let mut new = record(&before);
+    new.tags = vec!["Optimism -- Fiction".into()];
+    let spliced = splice(&before, &new, &Stats::from_opf(&before));
+    assert!(!spliced.contains("subject-1"), "{spliced}");
+    assert!(!spliced.contains("Satire"), "{spliced}");
+    let expected = concat!(
+        "\t\t<dc:title id=\"title\">Candide</dc:title>\n",
+        "\t\t<dc:subject id=\"subject-2\">Optimism -- Fiction</dc:subject>\n",
+        "\t\t<meta property=\"authority\" refines=\"#subject-2\">LCSH</meta>\n",
+    );
+    assert!(spliced.contains(expected), "{spliced}");
+    assert_eq!(record(&parse(&spliced)), new);
+}
+
+#[test]
+fn every_tag_removed_and_one_added_leaves_one_subject() {
+    let before = parse(common::SUBJECTS_OPF);
+    let mut new = record(&before);
+    new.tags = vec!["Novella".into()];
+    let spliced = splice(&before, &new, &Stats::from_opf(&before));
+    let expected = concat!(
+        "\t\t<dc:title id=\"title\">Candide</dc:title>\n",
+        "\t\t<dc:subject>Novella</dc:subject>\n",
+        "\t\t<dc:subject/>\n",
+    );
+    assert!(spliced.contains(expected), "{spliced}");
+    assert_eq!(record(&parse(&spliced)), new);
+}
+
+#[test]
+fn a_tag_goes_into_a_file_with_no_subject() {
+    let before = parse(common::BARE_OPF);
+    let mut new = record(&before);
+    new.tags = vec!["Satire".into(), "Satire".into()];
+    let spliced = splice(&before, &new, &Stats::from_opf(&before));
+    assert_eq!(
+        spliced.matches("<dc:subject>Satire</dc:subject>").count(),
+        1
+    );
+    assert_eq!(parse(&spliced).subjects.len(), 1);
+}
+
+#[test]
+fn a_first_tag_takes_the_indentation_of_the_file() {
+    let before = parse(common::BARE_OPF);
+    let mut new = record(&before);
+    new.tags = vec!["Satire".into()];
+    let spliced = splice(&before, &new, &Stats::from_opf(&before));
+    assert!(
+        spliced.contains("    <dc:subject>Satire</dc:subject>\n"),
+        "{spliced}"
+    );
+}
+
+const ODD_SUBJECTS_OPF: &str = r##"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uid" version="3.0">
+	<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+		<dc:identifier id="uid">odd</dc:identifier>
+		<dc:title>Odd</dc:title>
+		<dc:creator id="s">Ann Author</dc:creator>
+		<meta property="file-as" refines="#s">Author, Ann</meta>
+		<dc:subject id="s">Detective and mystery
+			stories</dc:subject>
+		<dc:subject id="s">Satire</dc:subject>
+		<meta property="authority" refines="#s">LCSH</meta>
+		<dc:language>en</dc:language>
+	</metadata>
+	<manifest>
+		<item href="chapter1.xhtml" id="ch1" media-type="application/xhtml+xml"/>
+	</manifest>
+	<spine>
+		<itemref idref="ch1"/>
+	</spine>
+</package>
+"##;
+
+#[test]
+fn a_subject_with_a_line_break_is_one_tag_and_keeps_its_element() {
+    let before = parse(ODD_SUBJECTS_OPF);
+    let new = record(&before);
+    assert_eq!(new.tags, vec!["Detective and mystery stories", "Satire"]);
+    let spliced = splice(&before, &new, &Stats::from_opf(&before));
+    assert_eq!(spliced, ODD_SUBJECTS_OPF);
+}
+
+#[test]
+fn clearing_the_tags_of_subjects_that_share_an_id_removes_each_range_once() {
+    let before = parse(ODD_SUBJECTS_OPF);
+    let mut new = record(&before);
+    new.tags.clear();
+    let spliced = splice(&before, &new, &Stats::from_opf(&before));
+    assert!(!spliced.contains("dc:subject"), "{spliced}");
+    assert!(!spliced.contains("authority"), "{spliced}");
+    assert!(
+        spliced.contains(r##"<meta property="file-as" refines="#s">Author, Ann</meta>"##),
+        "{spliced}"
+    );
+    assert_eq!(record(&parse(&spliced)), new);
 }

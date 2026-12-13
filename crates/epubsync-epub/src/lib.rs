@@ -14,6 +14,9 @@
 //! - the EPUB 2 `opf:file-as` attribute and the EPUB 3 `file-as`
 //!   refinement, alone or both on one creator
 //! - the Calibre series metas and the EPUB 3 collection form
+//! - the `authority` and `term` metas Standard Ebooks hangs on a
+//!   `dc:subject`, which leave the file with the subject
+//! - a `dc:subject` with no text, which is no tag and stays as it is
 //! - named entities such as `&nbsp;` in chapters, which the XHTML DTD
 //!   defines and an XML parser without the DTD cannot resolve
 //! - the blank page kepubify puts first in a converted file
@@ -35,7 +38,7 @@ mod splice;
 mod tests;
 mod text;
 
-pub use metadata::{Author, Metadata, Series, Stats};
+pub use metadata::{Author, Metadata, Series, Stats, clean_tags};
 
 /// What a file gives for its cover. A file that names a cover the zip
 /// does not hold still opens and still imports, so a publisher's fault

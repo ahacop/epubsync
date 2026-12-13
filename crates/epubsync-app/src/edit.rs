@@ -12,13 +12,18 @@
 //! clears the series and the form ignores the number beside it. A
 //! number that is not a number is an error.
 //!
+//! The tags input holds one tag per line, because a tag can hold a
+//! comma: "Detective and mystery stories, English" is one subject
+//! heading. Each line is trimmed, an empty line is dropped, and a line
+//! that repeats an earlier one is dropped. No lines clears the tags.
+//!
 //! The description is the one field the form does not trim. It goes
 //! into the record as the reader typed it, HTML included, so the markup
 //! a publisher wrote survives an edit of the other fields. A
 //! description of only whitespace clears the field.
 
 use epubsync_core::library::Book;
-use epubsync_core::metadata::{Author, Metadata, Series, format_series_number};
+use epubsync_core::metadata::{Author, Metadata, Series, clean_tags, format_series_number};
 use epubsync_core::sort_name::sort_name;
 use iced::widget::{button, column, container, row, space, text, text_editor, text_input};
 use iced::{Center, Element, Fill, padding};
@@ -28,6 +33,8 @@ use crate::{Message, Open, detail};
 
 /// The height of the description editor.
 const EDITOR_HEIGHT: f32 = 160.0;
+/// The height of the tags editor, which shows four lines.
+const TAGS_HEIGHT: f32 = 84.0;
 /// The width of the series number input.
 const NUMBER_WIDTH: f32 = 64.0;
 
@@ -39,6 +46,8 @@ pub struct Form {
     pub series: String,
     pub series_number: String,
     pub publisher: String,
+    /// One tag per line.
+    pub tags: text_editor::Content,
     pub description: text_editor::Content,
     /// Why the last Save did not save, shown under the buttons.
     pub error: Option<String>,
@@ -61,6 +70,7 @@ pub enum Change {
     Series(String),
     SeriesNumber(String),
     Publisher(String),
+    Tags(text_editor::Action),
     Description(text_editor::Action),
 }
 
@@ -92,6 +102,7 @@ impl Form {
                 .map(format_series_number)
                 .unwrap_or_default(),
             publisher: m.publisher.clone().unwrap_or_default(),
+            tags: text_editor::Content::with_text(&m.tags.join("\n")),
             description: text_editor::Content::with_text(m.description.as_deref().unwrap_or("")),
             error: None,
         }
@@ -125,6 +136,7 @@ impl Form {
             Change::Series(t) => self.series = t,
             Change::SeriesNumber(t) => self.series_number = t,
             Change::Publisher(t) => self.publisher = t,
+            Change::Tags(action) => self.tags.perform(action),
             Change::Description(action) => self.description.perform(action),
         }
     }
@@ -174,6 +186,7 @@ impl Form {
         Ok(Metadata {
             title: title.to_string(),
             authors,
+            tags: clean_tags(self.tags.text().lines()),
             series,
             publisher: Some(self.publisher.trim().to_string()).filter(|p| !p.is_empty()),
             description: Some(self.description.text()).filter(|d| !d.trim().is_empty()),
@@ -199,6 +212,7 @@ pub fn body<'a>(open: &'a Open, book: &'a Book, form: &'a Form) -> Element<'a, M
             "Publisher",
             input("Publisher", &form.publisher, Change::Publisher),
         ))
+        .push(detail::field("Tags", tags(form)))
         .push(detail::field("Description", description(form)))
         .push(buttons(open.library.is_some()))
         .extend(form.error.as_deref().map(error_line))
@@ -273,6 +287,22 @@ fn series(form: &Form) -> Element<'_, Message> {
     .into()
 }
 
+/// The tags editor with "One tag per line." under it. Enter starts the
+/// next tag here, so the buttons are the only way to save from it.
+fn tags(form: &Form) -> Element<'_, Message> {
+    let editor = text_editor(&form.tags)
+        .on_action(|a| Message::Form(Change::Tags(a)))
+        .min_height(TAGS_HEIGHT)
+        .font(SANS)
+        .size(13)
+        .padding([5, 10])
+        .style(theme::editor);
+    let hint = text("One tag per line.")
+        .size(11.5)
+        .style(theme::text_color(|c| c.faint));
+    column![editor, hint].spacing(4).into()
+}
+
 /// The description editor. Enter inserts a line break here, so the
 /// buttons are the only way to save from it.
 fn description(form: &Form) -> Element<'_, Message> {
@@ -323,6 +353,7 @@ mod tests {
             series: String::new(),
             series_number: String::new(),
             publisher: String::new(),
+            tags: text_editor::Content::new(),
             description: text_editor::Content::new(),
             error: None,
         }
@@ -401,6 +432,20 @@ mod tests {
     }
 
     #[test]
+    fn each_line_is_a_tag_and_a_comma_stays_in_it() {
+        let mut form = form();
+        form.tags = text_editor::Content::with_text(
+            " Short \n\nDetective and mystery stories, English\nShort\n",
+        );
+        assert_eq!(
+            form.record().unwrap().tags,
+            vec!["Short", "Detective and mystery stories, English"]
+        );
+        form.tags = text_editor::Content::with_text(" \n ");
+        assert!(form.record().unwrap().tags.is_empty());
+    }
+
+    #[test]
     fn a_full_record_survives_a_trip_through_the_form() {
         let record = Metadata {
             title: "Ancillary Justice".to_string(),
@@ -408,6 +453,7 @@ mod tests {
                 name: "Ann Leckie".to_string(),
                 sort: "Leckie, Ann".to_string(),
             }],
+            tags: vec!["Space opera".to_string(), "Ships, sentient".to_string()],
             series: Some(Series {
                 name: "Imperial Radch".to_string(),
                 number: Some(1.0),

@@ -344,6 +344,34 @@ pub const STANDARD_EBOOKS_OPF: &str = r##"<?xml version="1.0" encoding="utf-8"?>
 </package>
 "##;
 
+/// An EPUB 3 OPF with subjects as Standard Ebooks writes them: each one
+/// has an id, and an `authority` and a `term` meta refine it.
+pub const SUBJECTS_OPF: &str = r##"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uid" version="3.0">
+	<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+		<dc:identifier id="uid">https://standardebooks.org/ebooks/voltaire/candide</dc:identifier>
+		<dc:title id="title">Candide</dc:title>
+		<dc:subject id="subject-1">Satire</dc:subject>
+		<meta property="authority" refines="#subject-1">LCSH</meta>
+		<meta property="term" refines="#subject-1">sh85117647</meta>
+		<dc:subject id="subject-2">Optimism -- Fiction</dc:subject>
+		<meta property="authority" refines="#subject-2">LCSH</meta>
+		<meta property="term" refines="#subject-2">sh2008108619</meta>
+		<dc:subject/>
+		<meta property="se:subject">Fiction</meta>
+		<dc:language>en-GB</dc:language>
+		<dc:creator id="author">Voltaire</dc:creator>
+		<meta property="file-as" refines="#author">Voltaire</meta>
+	</metadata>
+	<manifest>
+		<item href="chapter1.xhtml" id="ch1" media-type="application/xhtml+xml"/>
+	</manifest>
+	<spine>
+		<itemref idref="ch1"/>
+	</spine>
+</package>
+"##;
+
 pub const ALL_OPFS: &[(&str, &str)] = &[
     ("epub2", EPUB2_OPF),
     ("epub3", EPUB3_OPF),
@@ -352,6 +380,7 @@ pub const ALL_OPFS: &[(&str, &str)] = &[
     ("two-titles", TWO_TITLES_OPF),
     ("bare", BARE_OPF),
     ("standard-ebooks", STANDARD_EBOOKS_OPF),
+    ("subjects", SUBJECTS_OPF),
 ];
 
 /// Flips a byte inside the compressed data of the named entry, so reading

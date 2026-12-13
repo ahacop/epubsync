@@ -49,8 +49,17 @@ The workspace has four crates in one dependency direction:
 ### epubsync-epub
 
 `opf.rs` parses the OPF and records the byte range of each element the app
-owns (title, creators, series, publisher, description, word count, reading
-ease). `splice.rs` writes a record back by replacing only those ranges.
+owns (title, creators, series, publisher, description, subjects, word
+count, reading ease). `splice.rs` writes a record back by replacing only
+those ranges. Tags are the `dc:subject` elements, and `splice.rs` matches
+them by value: a tag that stays keeps its element, a tag that goes takes
+its element and the metas that refine it, and a new tag is inserted after
+the last subject. `metadata::clean_tags` trims a tag list and drops the
+empty and repeated ones. It also turns each run of whitespace in a tag
+into one space, and `opf.rs` does the same to a subject's value, so a
+subject with a line break in it is one tag and still matches its element.
+A meta belongs to one owned element: a subject does not list a meta that
+a creator, the series, or an earlier subject with the same id holds.
 `archive.rs` rebuilds the zip with the OPF entry replaced and copies every
 other entry raw. Together they make an edit keep every byte the app does
 not own. The crate's doc comment lists the publisher quirks the parser
@@ -85,6 +94,15 @@ replaced when the status turns finished again. `sync::next_row` is the
 pure rule that decides whether a read adds a row and what its
 `finished_at` is.
 
+`book_tags` holds a book's tags in record order. A book imported before
+that table existed is listed in `tags_pending`, and `Library::fill_tags`,
+which `Library::open` calls, reads the subjects of each listed book's
+file into `book_tags` and takes it off the list. Without that, the first
+edit of such a book would write an empty tag list over the file's
+subjects. A book whose file does not open stays listed. `Library::edit`
+of a listed book reads the file's subjects, puts them before the
+record's tags, and takes the book off the list.
+
 `cover.rs` holds the `Cover` enum and `thumbnail`, which decodes a cover
 and re-encodes it as a JPEG that fits in 480 by 480 pixels. The `covers`
 table holds one row per book: `state` names the variant, `image` holds
@@ -101,7 +119,8 @@ size rule come from Calibre's Kobo driver. Every write is gated on
 `dbversion`. A version not in `TESTED_VERSIONS` makes sync skip
 replacements and row updates.
 
-`query.rs` holds the filter and sort rules. `Query::select` takes the
+`query.rs` holds the filter and sort rules. The filter text matches a
+part of a tag, and a `Filter.tags` entry matches a whole tag. `Query::select` takes the
 books and the progress rows and returns the books to show, in order. The
 `list` flags and the viewer's filter field and column clicks both build a
 `Query`, so a change to a rule lands in both.
@@ -168,8 +187,8 @@ throws away no typed text.
 book, and `Form::record` reads the inputs back as a `Metadata` record or
 gives one sentence for the form's error line. `Form::record` is where
 the field rules live: what an empty input clears, when an author gets a
-made-up sort name, and that the description goes in as typed, HTML and
-all. It is pure, so its tests build a form and read the record. The
+made-up sort name, that the tags input holds one tag per line, and that
+the description goes in as typed, HTML and all. It is pure, so its tests build a form and read the record. The
 module doc lists the rules.
 
 `remove.rs` draws the remove dialog over the window with `stack` and

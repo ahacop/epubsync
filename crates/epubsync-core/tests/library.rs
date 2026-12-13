@@ -744,3 +744,147 @@ fn a_cover_row_the_table_does_not_allow_is_an_error() {
     let err = lib.cover(1).unwrap_err();
     assert!(err.to_string().contains("none"), "{err}");
 }
+
+#[test]
+fn import_reads_the_subjects_as_tags() {
+    let s = setup();
+    let mut lib = Library::open(&s.config).unwrap();
+    let source = common::write_epub(&s.root, "candide.epub", common::SUBJECTS_OPF);
+    let ImportOutcome::Imported { id, .. } = lib.import(&source, false).unwrap() else {
+        panic!("not imported");
+    };
+    let tags = vec!["Satire".to_string(), "Optimism -- Fiction".to_string()];
+    assert_eq!(lib.get(id).unwrap().metadata.tags, tags);
+    assert_eq!(lib.list().unwrap()[0].metadata.tags, tags);
+    assert_eq!(lib.get(id).unwrap().fields()[0], Field::Tags(&tags));
+}
+
+#[test]
+fn edit_writes_the_tags_into_the_row_and_the_file() {
+    let s = setup();
+    let mut lib = Library::open(&s.config).unwrap();
+    let source = common::write_epub(&s.root, "candide.epub", common::SUBJECTS_OPF);
+    let ImportOutcome::Imported { id, .. } = lib.import(&source, false).unwrap() else {
+        panic!("not imported");
+    };
+    let mut record = lib.get(id).unwrap().metadata;
+    record.tags = vec![" Short ".into(), "Satire".into(), "Short".into(), "".into()];
+    lib.edit(id, &record).unwrap();
+
+    let tags = vec!["Short".to_string(), "Satire".to_string()];
+    assert_eq!(lib.get(id).unwrap().metadata.tags, tags);
+    let opf = common::read_entry(&lib.book_path(id), common::OPF_PATH);
+    assert!(opf.contains(r#"<dc:subject id="subject-1">Satire</dc:subject>"#));
+    assert!(opf.contains("<dc:subject>Short</dc:subject>"));
+    assert!(!opf.contains("subject-2"), "{opf}");
+
+    record.tags.clear();
+    lib.edit(id, &record).unwrap();
+    assert!(lib.get(id).unwrap().metadata.tags.is_empty());
+    let opf = common::read_entry(&lib.book_path(id), common::OPF_PATH);
+    assert!(!opf.contains("Satire"), "{opf}");
+}
+
+#[test]
+fn a_book_from_before_the_tags_table_gets_its_tags_on_the_next_open() {
+    let s = setup();
+    let mut lib = Library::open(&s.config).unwrap();
+    let source = common::write_epub(&s.root, "candide.epub", common::SUBJECTS_OPF);
+    let ImportOutcome::Imported { id, .. } = lib.import(&source, false).unwrap() else {
+        panic!("not imported");
+    };
+    // The state the migration leaves: no tag rows, and the book listed.
+    lib.db.execute("DELETE FROM book_tags", []).unwrap();
+    lib.db
+        .execute("INSERT INTO tags_pending (book_id) VALUES (?1)", [id])
+        .unwrap();
+    drop(lib);
+
+    let lib = Library::open(&s.config).unwrap();
+    let book = lib.get(id).unwrap();
+    assert_eq!(book.metadata.tags, vec!["Satire", "Optimism -- Fiction"]);
+    assert_eq!(book.revision, 1);
+    let pending: i64 = lib
+        .db
+        .query_row("SELECT count(*) FROM tags_pending", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(pending, 0);
+}
+
+#[test]
+fn a_pending_book_whose_file_does_not_open_stays_pending() {
+    let s = setup();
+    let mut lib = Library::open(&s.config).unwrap();
+    let source = common::write_epub(&s.root, "candide.epub", common::SUBJECTS_OPF);
+    let ImportOutcome::Imported { id, .. } = lib.import(&source, false).unwrap() else {
+        panic!("not imported");
+    };
+    lib.db
+        .execute("INSERT INTO tags_pending (book_id) VALUES (?1)", [id])
+        .unwrap();
+    let path = lib.book_path(id);
+    let kept = s.root.join("kept.kepub.epub");
+    std::fs::rename(&path, &kept).unwrap();
+    drop(lib);
+
+    let lib = Library::open(&s.config).unwrap();
+    let pending: i64 = lib
+        .db
+        .query_row("SELECT count(*) FROM tags_pending", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(pending, 1);
+}
+
+#[test]
+fn an_edit_of_a_pending_book_keeps_the_subjects_of_its_file() {
+    let s = setup();
+    let mut lib = Library::open(&s.config).unwrap();
+    let source = common::write_epub(&s.root, "candide.epub", common::SUBJECTS_OPF);
+    let ImportOutcome::Imported { id, .. } = lib.import(&source, false).unwrap() else {
+        panic!("not imported");
+    };
+    lib.db.execute("DELETE FROM book_tags", []).unwrap();
+    lib.db
+        .execute("INSERT INTO tags_pending (book_id) VALUES (?1)", [id])
+        .unwrap();
+
+    let mut record = lib.get(id).unwrap().metadata;
+    assert!(record.tags.is_empty());
+    record.title = "Candide, or Optimism".into();
+    record.tags = vec!["Short".into()];
+    lib.edit(id, &record).unwrap();
+
+    assert_eq!(
+        lib.get(id).unwrap().metadata.tags,
+        vec!["Satire", "Optimism -- Fiction", "Short"]
+    );
+    let opf = common::read_entry(&lib.book_path(id), common::OPF_PATH);
+    assert!(opf.contains(r#"<dc:subject id="subject-1">Satire</dc:subject>"#));
+    assert!(opf.contains("<dc:subject>Short</dc:subject>"));
+    let pending: i64 = lib
+        .db
+        .query_row("SELECT count(*) FROM tags_pending", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(pending, 0);
+}
+
+#[test]
+fn an_edit_of_a_pending_book_whose_file_does_not_open_changes_nothing() {
+    let s = setup();
+    let mut lib = Library::open(&s.config).unwrap();
+    let source = common::write_epub(&s.root, "candide.epub", common::SUBJECTS_OPF);
+    let ImportOutcome::Imported { id, .. } = lib.import(&source, false).unwrap() else {
+        panic!("not imported");
+    };
+    lib.db
+        .execute("INSERT INTO tags_pending (book_id) VALUES (?1)", [id])
+        .unwrap();
+    std::fs::rename(lib.book_path(id), s.root.join("kept.kepub.epub")).unwrap();
+
+    let mut record = lib.get(id).unwrap().metadata;
+    record.title = "Candide, or Optimism".into();
+    assert!(lib.edit(id, &record).is_err());
+    let book = lib.get(id).unwrap();
+    assert_eq!(book.metadata.title, "Candide");
+    assert_eq!(book.revision, 1);
+}

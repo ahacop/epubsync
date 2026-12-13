@@ -364,3 +364,32 @@ fn reports_an_xml_error_other_than_a_missing_prefix() {
     let err = opf::parse(common::OPF_PATH, text).unwrap_err();
     assert!(format!("{err:#}").starts_with("parse the OPF: "), "{err:#}");
 }
+
+#[test]
+fn reads_subjects_with_their_refinements_and_skips_an_empty_one() {
+    let opf = parse(common::SUBJECTS_OPF);
+    let values: Vec<&str> = opf.subjects.iter().map(|s| s.value.as_str()).collect();
+    assert_eq!(values, vec!["Satire", "Optimism -- Fiction"]);
+    let first = &opf.subjects[0];
+    assert_eq!(
+        &opf.text[first.range.clone()],
+        r#"<dc:subject id="subject-1">Satire</dc:subject>"#
+    );
+    let refinements: Vec<&str> = first
+        .refinements
+        .iter()
+        .map(|r| &opf.text[r.clone()])
+        .collect();
+    assert_eq!(
+        refinements,
+        vec![
+            r##"<meta property="authority" refines="#subject-1">LCSH</meta>"##,
+            r##"<meta property="term" refines="#subject-1">sh85117647</meta>"##,
+        ]
+    );
+}
+
+#[test]
+fn a_file_with_no_subject_has_no_tags() {
+    assert!(parse(common::EPUB2_OPF).subjects.is_empty());
+}

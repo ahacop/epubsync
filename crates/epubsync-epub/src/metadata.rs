@@ -21,6 +21,10 @@ pub struct Series {
 pub struct Metadata {
     pub title: String,
     pub authors: Vec<Author>,
+    /// The tags, which the file holds as one `dc:subject` each. No tag is
+    /// empty and no two are the same. `clean_tags` makes a list so.
+    #[serde(default)]
+    pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub series: Option<Series>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -50,6 +54,7 @@ impl Metadata {
                         .unwrap_or_else(|| make_sort(&c.name)),
                 })
                 .collect(),
+            tags: clean_tags(opf.subjects.iter().map(|s| &s.value)),
             series: opf.series.as_ref().map(|s| Series {
                 name: s.name().to_string(),
                 number: s.number(),
@@ -66,6 +71,26 @@ impl Metadata {
                 .filter(|d| !d.is_empty()),
         }
     }
+}
+
+/// The tags trimmed, in the order given, without the empty ones and
+/// without a tag that an earlier one equals. Each run of whitespace in a
+/// tag, a line break included, becomes one space, so a tag is one line.
+/// Two tags that differ only in case are two tags.
+pub fn clean_tags<T: AsRef<str>>(tags: impl IntoIterator<Item = T>) -> Vec<String> {
+    let mut clean: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag = one_line(tag.as_ref());
+        if !tag.is_empty() && !clean.contains(&tag) {
+            clean.push(tag);
+        }
+    }
+    clean
+}
+
+/// The text with each run of whitespace as one space and none at the ends.
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Numbers about the book's text. A Standard Ebooks file carries them in
