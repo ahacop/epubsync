@@ -56,7 +56,8 @@ holds the folder path and lives in the XDG config directory.
 with that text in the title, an author name, the series name, or a tag, as
 the viewer's filter field does. `--title`, `--author`, and `--series` match
 one field each. `--tag` keeps the books that carry that tag: the whole tag
-has to match, in any case, and a book has to carry every `--tag` given.
+has to match, and a book has to carry every `--tag` given. `--tag "Short
+Stories"` matches the tag `short-stories`.
 `--reading`, `--finished`, and `--unread` keep the books in that
 state on the device they were read on last. `--sort` takes `id`, `title`,
 `author`, `series`, `words`, `ease`, `progress`, `last-read`, or
@@ -78,10 +79,21 @@ and `--series-number`. The `--tag` flags replace the book's tags, and
 
 A tag is one `dc:subject` element in the book's file, which is where
 Calibre writes its tags and Standard Ebooks writes its subject headings.
-Import reads them, and an edit keeps the element of every tag that stays
-as it was. A tag can hold a comma, so `show` prints one `Tag` line per tag
-and the viewer's edit form takes one tag per line. The Kobo shows no
-subject for a book copied to it, so tags do not reach the device yet.
+The library holds every tag in lower case with a dash between words, so
+the subject "Optimism -- Fiction" is the tag `optimism-fiction` and a tag
+typed as "Space Opera" is stored as `space-opera`. An apostrophe is
+dropped: "Children's stories" is `childrens-stories`. Import reads the
+subjects, and an edit keeps the element of every tag that stays as the
+file spells it. A new tag is written in the lower case form. `show`
+prints one `Tag` line per tag and the viewer's edit form takes one tag
+per line. The Kobo shows no subject for a book copied to it, so tags do
+not reach the device yet.
+
+`tags` prints every tag with the number of books that carry it, in name
+order. `tags --json` prints the same list as an array of objects with
+`tag` and `count`. `tags rename <old> <new>` renames a tag on every book
+that carries it. A book that carries both tags keeps one. Each book it changes gets a new revision, so the next
+sync sends it again.
 
 `--json` on `list`, `show`, `words`, and `sync --dry-run` prints the same
 data as JSON, so a script can read it without splitting the text lines.
@@ -104,6 +116,11 @@ each with its book title.
 The viewer is a window that shows the library as a table with sortable
 columns and a filter. A click on a column header sorts by that column, and
 the filter field narrows the table by title, author, series, or tag. A
+pane on the left of the table lists every tag with its count. A click on
+a tag keeps only the books that carry it, and a click on the same tag
+shows every book again. While a tag is selected, the Rename… button at
+the top of the pane opens a dialog that renames the tag on every book
+that carries it. The pane is not shown while the library has no tag. A
 click on a row opens the book's details in a sidebar: its title, authors,
 series, tags, publisher, description, reading progress per device with the finished date
 and the reading time, the words looked up in it, and file path. The table's

@@ -753,7 +753,7 @@ fn import_reads_the_subjects_as_tags() {
     let ImportOutcome::Imported { id, .. } = lib.import(&source, false).unwrap() else {
         panic!("not imported");
     };
-    let tags = vec!["Satire".to_string(), "Optimism -- Fiction".to_string()];
+    let tags = vec!["satire".to_string(), "optimism-fiction".to_string()];
     assert_eq!(lib.get(id).unwrap().metadata.tags, tags);
     assert_eq!(lib.list().unwrap()[0].metadata.tags, tags);
     assert_eq!(lib.get(id).unwrap().fields()[0], Field::Tags(&tags));
@@ -768,14 +768,14 @@ fn edit_writes_the_tags_into_the_row_and_the_file() {
         panic!("not imported");
     };
     let mut record = lib.get(id).unwrap().metadata;
-    record.tags = vec![" Short ".into(), "Satire".into(), "Short".into(), "".into()];
+    record.tags = vec![" Short ".into(), "satire".into(), "short".into(), "".into()];
     lib.edit(id, &record).unwrap();
 
-    let tags = vec!["Short".to_string(), "Satire".to_string()];
+    let tags = vec!["short".to_string(), "satire".to_string()];
     assert_eq!(lib.get(id).unwrap().metadata.tags, tags);
     let opf = common::read_entry(&lib.book_path(id), common::OPF_PATH);
     assert!(opf.contains(r#"<dc:subject id="subject-1">Satire</dc:subject>"#));
-    assert!(opf.contains("<dc:subject>Short</dc:subject>"));
+    assert!(opf.contains("<dc:subject>short</dc:subject>"));
     assert!(!opf.contains("subject-2"), "{opf}");
 
     record.tags.clear();
@@ -802,7 +802,7 @@ fn a_book_from_before_the_tags_table_gets_its_tags_on_the_next_open() {
 
     let lib = Library::open(&s.config).unwrap();
     let book = lib.get(id).unwrap();
-    assert_eq!(book.metadata.tags, vec!["Satire", "Optimism -- Fiction"]);
+    assert_eq!(book.metadata.tags, vec!["satire", "optimism-fiction"]);
     assert_eq!(book.revision, 1);
     let pending: i64 = lib
         .db
@@ -851,16 +851,16 @@ fn an_edit_of_a_pending_book_keeps_the_subjects_of_its_file() {
     let mut record = lib.get(id).unwrap().metadata;
     assert!(record.tags.is_empty());
     record.title = "Candide, or Optimism".into();
-    record.tags = vec!["Short".into()];
+    record.tags = vec!["short".into()];
     lib.edit(id, &record).unwrap();
 
     assert_eq!(
         lib.get(id).unwrap().metadata.tags,
-        vec!["Satire", "Optimism -- Fiction", "Short"]
+        vec!["satire", "optimism-fiction", "short"]
     );
     let opf = common::read_entry(&lib.book_path(id), common::OPF_PATH);
     assert!(opf.contains(r#"<dc:subject id="subject-1">Satire</dc:subject>"#));
-    assert!(opf.contains("<dc:subject>Short</dc:subject>"));
+    assert!(opf.contains("<dc:subject>short</dc:subject>"));
     let pending: i64 = lib
         .db
         .query_row("SELECT count(*) FROM tags_pending", [], |r| r.get(0))
@@ -887,4 +887,70 @@ fn an_edit_of_a_pending_book_whose_file_does_not_open_changes_nothing() {
     let book = lib.get(id).unwrap();
     assert_eq!(book.metadata.title, "Candide");
     assert_eq!(book.revision, 1);
+}
+
+#[test]
+fn rename_tag_edits_every_book_that_carries_the_tag() {
+    let s = setup();
+    let mut lib = Library::open(&s.config).unwrap();
+    let mut ids = Vec::new();
+    for name in ["a.epub", "b.epub", "c.epub"] {
+        let opf = common::SUBJECTS_OPF.replace("Candide", name);
+        let source = common::write_epub(&s.root, name, &opf);
+        let ImportOutcome::Imported { id, .. } = lib.import(&source, true).unwrap() else {
+            panic!("not imported");
+        };
+        ids.push(id);
+    }
+    let mut record = lib.get(ids[1]).unwrap().metadata;
+    record.tags = vec!["humor".into(), "satire".into()];
+    lib.edit(ids[1], &record).unwrap();
+    let mut record = lib.get(ids[2]).unwrap().metadata;
+    record.tags = vec!["optimism-fiction".into()];
+    lib.edit(ids[2], &record).unwrap();
+
+    assert_eq!(lib.rename_tag(" Satire ", "humor").unwrap(), 2);
+
+    let tags = |id: i64| lib.get(id).unwrap().metadata.tags;
+    assert_eq!(tags(ids[0]), vec!["humor", "optimism-fiction"]);
+    assert_eq!(tags(ids[1]), vec!["humor"]);
+    assert_eq!(tags(ids[2]), vec!["optimism-fiction"]);
+    assert_eq!(lib.get(ids[0]).unwrap().revision, 2);
+    assert_eq!(lib.get(ids[1]).unwrap().revision, 3);
+    assert_eq!(lib.get(ids[2]).unwrap().revision, 2);
+    let opf = common::read_entry(&lib.book_path(ids[0]), common::OPF_PATH);
+    assert!(opf.contains("<dc:subject>humor</dc:subject>"), "{opf}");
+    assert!(!opf.contains("Satire"), "{opf}");
+
+    assert_eq!(lib.rename_tag("satire", "humor").unwrap(), 0);
+    assert!(lib.rename_tag("humor", "  ").is_err());
+    assert!(lib.rename_tag("humor", "humor").is_err());
+}
+
+#[test]
+fn tags_stored_as_the_file_spells_them_are_read_again_in_the_new_form() {
+    let s = setup();
+    let mut lib = Library::open(&s.config).unwrap();
+    let source = common::write_epub(&s.root, "candide.epub", common::SUBJECTS_OPF);
+    let ImportOutcome::Imported { id, .. } = lib.import(&source, false).unwrap() else {
+        panic!("not imported");
+    };
+    let before = common::read_entry(&lib.book_path(id), common::OPF_PATH);
+    lib.db
+        .execute_batch(
+            "UPDATE book_tags SET tag = 'Satire' WHERE tag = 'satire';
+             UPDATE book_tags SET tag = 'Optimism -- Fiction' WHERE tag = 'optimism-fiction';",
+        )
+        .unwrap();
+    lib.db
+        .execute_batch(include_str!("../src/migrations/7-normalized-tags.sql"))
+        .unwrap();
+    drop(lib);
+
+    let lib = Library::open(&s.config).unwrap();
+    let book = lib.get(id).unwrap();
+    assert_eq!(book.metadata.tags, vec!["satire", "optimism-fiction"]);
+    assert_eq!(book.revision, 1);
+    let opf = common::read_entry(&lib.book_path(id), common::OPF_PATH);
+    assert_eq!(opf, before);
 }

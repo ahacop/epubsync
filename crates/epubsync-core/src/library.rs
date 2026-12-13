@@ -27,6 +27,7 @@ const DELETED_BOOKS_SQL: &str = include_str!("migrations/3-deleted-books.sql");
 const PROGRESS_HISTORY_SQL: &str = include_str!("migrations/4-progress-history.sql");
 const COVERS_SQL: &str = include_str!("migrations/5-covers.sql");
 const TAGS_SQL: &str = include_str!("migrations/6-tags.sql");
+const NORMALIZED_TAGS_SQL: &str = include_str!("migrations/7-normalized-tags.sql");
 const DB_NAME: &str = "library.sqlite";
 const LOCK_NAME: &str = "lock";
 
@@ -429,6 +430,31 @@ impl Library {
         self.write_file(id, record, &stats)
     }
 
+    pub fn rename_tag(&mut self, old: &str, new: &str) -> Result<usize> {
+        let old = clean_tags([old]).pop().unwrap_or_default();
+        let new = clean_tags([new])
+            .pop()
+            .ok_or_else(|| anyhow!("the new tag is empty"))?;
+        if old == new {
+            bail!("the old tag and the new tag are the same");
+        }
+        let books: Vec<Book> = self
+            .list()?
+            .into_iter()
+            .filter(|b| b.metadata.tags.contains(&old))
+            .collect();
+        for book in &books {
+            let mut record = book.metadata.clone();
+            for tag in &mut record.tags {
+                if *tag == old {
+                    tag.clone_from(&new);
+                }
+            }
+            self.edit(book.id, &record)?;
+        }
+        Ok(books.len())
+    }
+
     /// Deletes the file, its `sent` rows, and its cover, then sets
     /// `deleted_at` on the book row. The row, its authors, its tags, its
     /// stats, and its progress history stay, so the book's word rows and history rows
@@ -465,6 +491,7 @@ fn migrations() -> Migrations<'static> {
         M::up(PROGRESS_HISTORY_SQL).foreign_key_check(),
         M::up(COVERS_SQL),
         M::up(TAGS_SQL),
+        M::up(NORMALIZED_TAGS_SQL),
     ])
 }
 

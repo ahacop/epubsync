@@ -369,7 +369,7 @@ fn reports_an_xml_error_other_than_a_missing_prefix() {
 fn reads_subjects_with_their_refinements_and_skips_an_empty_one() {
     let opf = parse(common::SUBJECTS_OPF);
     let values: Vec<&str> = opf.subjects.iter().map(|s| s.value.as_str()).collect();
-    assert_eq!(values, vec!["Satire", "Optimism -- Fiction"]);
+    assert_eq!(values, vec!["satire", "optimism-fiction"]);
     let first = &opf.subjects[0];
     assert_eq!(
         &opf.text[first.range.clone()],
@@ -392,4 +392,38 @@ fn reads_subjects_with_their_refinements_and_skips_an_empty_one() {
 #[test]
 fn a_file_with_no_subject_has_no_tags() {
     assert!(parse(common::EPUB2_OPF).subjects.is_empty());
+}
+
+#[test]
+fn a_tag_is_lower_case_with_one_dash_between_words() {
+    use crate::metadata::{clean_tags, normalize_tag};
+    for (from, to) in [
+        ("Satire", "satire"),
+        ("  Optimism -- Fiction ", "optimism-fiction"),
+        (
+            "Detective and mystery\n\tstories, English",
+            "detective-and-mystery-stories-english",
+        ),
+        ("Children\u{2019}s stories", "childrens-stories"),
+        ("Don't", "dont"),
+        ("Q&A", "q-a"),
+        ("Under 20,000 words", "under-20-000-words"),
+        ("\u{c9}t\u{e9}", "\u{e9}t\u{e9}"),
+        ("already-dashed", "already-dashed"),
+        ("--", ""),
+    ] {
+        assert_eq!(normalize_tag(from), to, "{from:?}");
+    }
+    assert_eq!(
+        clean_tags(["Satire", "satire ", "", "--", "Short stories"]),
+        vec!["satire", "short-stories"]
+    );
+}
+
+#[test]
+fn a_subject_with_no_letter_and_no_digit_is_no_tag() {
+    let text = common::SUBJECTS_OPF.replace("<dc:subject/>", "<dc:subject>--</dc:subject>");
+    let opf = parse(&text);
+    let values: Vec<&str> = opf.subjects.iter().map(|s| s.value.as_str()).collect();
+    assert_eq!(values, vec!["satire", "optimism-fiction"]);
 }

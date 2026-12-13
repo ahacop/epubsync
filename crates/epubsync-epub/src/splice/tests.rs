@@ -39,7 +39,7 @@ fn changed(opf: &Opf) -> Metadata {
     }
     m.publisher = m.publisher.map(|p| format!("{p} <Press>"));
     m.description = m.description.map(|d| format!("{d} Now with more."));
-    m.tags.push("Short & sweet".into());
+    m.tags.push("short-and-sweet".into());
     m
 }
 
@@ -375,7 +375,7 @@ fn inserts_the_word_count_and_reading_ease_into_a_file_that_has_none() {
 fn a_tag_that_stays_keeps_its_subject_and_refinements_byte_for_byte() {
     let before = parse(common::SUBJECTS_OPF);
     let new = record(&before);
-    assert_eq!(new.tags, vec!["Satire", "Optimism -- Fiction"]);
+    assert_eq!(new.tags, vec!["satire", "optimism-fiction"]);
     let spliced = splice(&before, &new, &Stats::from_opf(&before));
     assert_eq!(spliced, common::SUBJECTS_OPF);
 }
@@ -384,13 +384,13 @@ fn a_tag_that_stays_keeps_its_subject_and_refinements_byte_for_byte() {
 fn a_new_tag_goes_after_the_run_of_subjects() {
     let before = parse(common::SUBJECTS_OPF);
     let mut new = record(&before);
-    new.tags.push("Under 20,000 words".into());
-    new.tags.push("Q&A".into());
+    new.tags.push("under-20-000-words".into());
+    new.tags.push("q-a".into());
     let spliced = splice(&before, &new, &Stats::from_opf(&before));
     let expected = concat!(
         "\t\t<meta property=\"term\" refines=\"#subject-2\">sh2008108619</meta>\n",
-        "\t\t<dc:subject>Under 20,000 words</dc:subject>\n",
-        "\t\t<dc:subject>Q&amp;A</dc:subject>\n",
+        "\t\t<dc:subject>under-20-000-words</dc:subject>\n",
+        "\t\t<dc:subject>q-a</dc:subject>\n",
         "\t\t<dc:subject/>\n",
     );
     assert!(spliced.contains(expected), "{spliced}");
@@ -401,7 +401,7 @@ fn a_new_tag_goes_after_the_run_of_subjects() {
 fn a_removed_tag_takes_its_subject_and_refinements_out() {
     let before = parse(common::SUBJECTS_OPF);
     let mut new = record(&before);
-    new.tags = vec!["Optimism -- Fiction".into()];
+    new.tags = vec!["optimism-fiction".into()];
     let spliced = splice(&before, &new, &Stats::from_opf(&before));
     assert!(!spliced.contains("subject-1"), "{spliced}");
     assert!(!spliced.contains("Satire"), "{spliced}");
@@ -418,11 +418,11 @@ fn a_removed_tag_takes_its_subject_and_refinements_out() {
 fn every_tag_removed_and_one_added_leaves_one_subject() {
     let before = parse(common::SUBJECTS_OPF);
     let mut new = record(&before);
-    new.tags = vec!["Novella".into()];
+    new.tags = vec!["novella".into()];
     let spliced = splice(&before, &new, &Stats::from_opf(&before));
     let expected = concat!(
         "\t\t<dc:title id=\"title\">Candide</dc:title>\n",
-        "\t\t<dc:subject>Novella</dc:subject>\n",
+        "\t\t<dc:subject>novella</dc:subject>\n",
         "\t\t<dc:subject/>\n",
     );
     assert!(spliced.contains(expected), "{spliced}");
@@ -433,10 +433,10 @@ fn every_tag_removed_and_one_added_leaves_one_subject() {
 fn a_tag_goes_into_a_file_with_no_subject() {
     let before = parse(common::BARE_OPF);
     let mut new = record(&before);
-    new.tags = vec!["Satire".into(), "Satire".into()];
+    new.tags = vec!["satire".into(), "satire".into()];
     let spliced = splice(&before, &new, &Stats::from_opf(&before));
     assert_eq!(
-        spliced.matches("<dc:subject>Satire</dc:subject>").count(),
+        spliced.matches("<dc:subject>satire</dc:subject>").count(),
         1
     );
     assert_eq!(parse(&spliced).subjects.len(), 1);
@@ -446,10 +446,10 @@ fn a_tag_goes_into_a_file_with_no_subject() {
 fn a_first_tag_takes_the_indentation_of_the_file() {
     let before = parse(common::BARE_OPF);
     let mut new = record(&before);
-    new.tags = vec!["Satire".into()];
+    new.tags = vec!["satire".into()];
     let spliced = splice(&before, &new, &Stats::from_opf(&before));
     assert!(
-        spliced.contains("    <dc:subject>Satire</dc:subject>\n"),
+        spliced.contains("    <dc:subject>satire</dc:subject>\n"),
         "{spliced}"
     );
 }
@@ -480,7 +480,7 @@ const ODD_SUBJECTS_OPF: &str = r##"<?xml version="1.0" encoding="utf-8"?>
 fn a_subject_with_a_line_break_is_one_tag_and_keeps_its_element() {
     let before = parse(ODD_SUBJECTS_OPF);
     let new = record(&before);
-    assert_eq!(new.tags, vec!["Detective and mystery stories", "Satire"]);
+    assert_eq!(new.tags, vec!["detective-and-mystery-stories", "satire"]);
     let spliced = splice(&before, &new, &Stats::from_opf(&before));
     assert_eq!(spliced, ODD_SUBJECTS_OPF);
 }

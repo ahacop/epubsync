@@ -12,7 +12,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use roxmltree::{Document, Node, ParsingOptions};
 
-use crate::metadata::one_line;
+use crate::metadata::normalize_tag;
 
 #[cfg(test)]
 mod tests;
@@ -86,7 +86,9 @@ impl Creator {
     }
 }
 
-/// One `dc:subject` with text in it, which the record holds as a tag.
+/// One `dc:subject` with a letter or a digit in it, which the record holds
+/// as a tag. `value` is the text in the form `normalize_tag` gives, so the
+/// subject "Optimism -- Fiction" has the value `optimism-fiction`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subject {
     pub value: String,
@@ -152,8 +154,8 @@ pub struct Opf {
     pub creators: Vec<Creator>,
     pub publisher: Option<Element>,
     pub description: Option<Element>,
-    /// The `dc:subject` elements in file order. One with no text is left
-    /// out, so a write keeps it as it is.
+    /// The `dc:subject` elements in file order. One with no letter and no
+    /// digit is left out, so a write keeps it as it is.
     pub subjects: Vec<Subject>,
     pub language: Option<String>,
     pub series: Option<Series>,
@@ -340,9 +342,9 @@ pub fn parse(path: &str, text: String) -> Result<Opf> {
         .next()
         .map(|n| element(&n, &text));
     let mut subjects: Vec<Subject> = dc_children(&metadata, "subject")
-        .filter(|node| !node_text(node).is_empty())
+        .filter(|node| !normalize_tag(&node_text(node)).is_empty())
         .map(|node| Subject {
-            value: one_line(&node_text(&node)),
+            value: normalize_tag(&node_text(&node)),
             range: node.range(),
             refinements: node
                 .attribute("id")

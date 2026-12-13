@@ -54,10 +54,12 @@ count, reading ease). `splice.rs` writes a record back by replacing only
 those ranges. Tags are the `dc:subject` elements, and `splice.rs` matches
 them by value: a tag that stays keeps its element, a tag that goes takes
 its element and the metas that refine it, and a new tag is inserted after
-the last subject. `metadata::clean_tags` trims a tag list and drops the
-empty and repeated ones. It also turns each run of whitespace in a tag
-into one space, and `opf.rs` does the same to a subject's value, so a
-subject with a line break in it is one tag and still matches its element.
+the last subject. `metadata::normalize_tag` gives the one form a tag has:
+lower case, a dash for each run of characters that are not letters or
+digits, and no apostrophe. `metadata::clean_tags` puts a tag list in that
+form and drops the empty and repeated ones. `opf.rs` puts a subject's
+value in the same form, so the tag `optimism-fiction` matches the subject
+"Optimism -- Fiction" and an edit keeps that element as written.
 A meta belongs to one owned element: a subject does not list a meta that
 a creator, the series, or an earlier subject with the same id holds.
 `archive.rs` rebuilds the zip with the OPF entry replaced and copies every
@@ -99,7 +101,9 @@ that table existed is listed in `tags_pending`, and `Library::fill_tags`,
 which `Library::open` calls, reads the subjects of each listed book's
 file into `book_tags` and takes it off the list. Without that, the first
 edit of such a book would write an empty tag list over the file's
-subjects. A book whose file does not open stays listed. `Library::edit`
+subjects. Migration 7 deletes the `book_tags` rows and lists every book
+again, because rows from before it hold tags as the files spell them. A
+book whose file does not open stays listed. `Library::edit`
 of a listed book reads the file's subjects, puts them before the
 record's tags, and takes the book off the list.
 
@@ -120,10 +124,17 @@ size rule come from Calibre's Kobo driver. Every write is gated on
 replacements and row updates.
 
 `query.rs` holds the filter and sort rules. The filter text matches a
-part of a tag, and a `Filter.tags` entry matches a whole tag. `Query::select` takes the
+part of a tag, as typed or in the `normalize_tag` form, and a
+`Filter.tags` entry matches a whole tag in that form. `Query::select` takes the
 books and the progress rows and returns the books to show, in order. The
 `list` flags and the viewer's filter field and column clicks both build a
-`Query`, so a change to a rule lands in both.
+`Query`, so a change to a rule lands in both. `query::tag_counts` takes
+the books and returns each tag with the number of books that carry it, in
+name order. The `tags` command and the viewer's tag pane both print it.
+
+`Library::rename_tag` calls `Library::edit` once per book that carries the
+old tag, so each book gets a new revision and a rewritten file. It stops at
+the first edit that fails, and a second run renames the rest.
 
 `kepub.rs` calls `KepubConvert` from the Go archive. `build.rs` compiles
 that archive, and the crate declares `links = "kepubshim"`.
@@ -182,6 +193,25 @@ button, the cover, and the remove dialog all read it. `Open::select`
 puts the read view back, so it is also what Cancel and a saved edit
 call. `Open::reload` keeps a form as it is, so an import during an edit
 throws away no typed text.
+
+`tags.rs` draws the tag pane on the left of the books pane. `Open.tags`
+holds the counts from the last read. A click sends `Message::Tag`, and
+`Open::pick_tag` puts that one tag in `query.filter.tags` or clears it
+when it is the tag already there. `Open::drop_gone_tags` runs after a
+reload and takes a tag no book carries out of the filter, because the
+pane would have no row to click to clear it. The pane is out of the
+window while the import strip is shown and while the library has no tag.
+
+`tags.rs` also draws the rename dialog, over the window with `stack` and
+`opaque` as `remove.rs` does. The Rename… button in the pane header is
+there while a tag is selected. `Open.renaming` holds a `tags::Rename`
+with the tag and the input text while the dialog is shown.
+`Rename::new_tag` gives the input in the `normalize_tag` form, or `None`
+when it is empty or equal to the old tag, and the Rename button and
+Enter are off for `None`. `Open::rename_tag` calls `Library::rename_tag`
+on the window's thread, reloads, and puts the new tag in the filter. A
+failure stays in the dialog's error line. `Message::Close` (Escape)
+cancels the dialog.
 
 `edit.rs` holds the form. `Form::new` fills one input per field from a
 book, and `Form::record` reads the inputs back as a `Metadata` record or

@@ -7,7 +7,9 @@
 //! together with the whitespace before it.
 //!
 //! Tags are matched to the `dc:subject` elements by value, not by place.
-//! A subject whose value is a tag of the record stays as it is. A subject
+//! The value of a subject is its text in the form `normalize_tag` gives,
+//! so the tag `satire` matches the subject "Satire". A subject whose
+//! value is a tag of the record stays as it is. A subject
 //! whose value is no tag is removed with the metas that refine it. A tag
 //! no subject has is inserted after the last subject, or with the other
 //! inserts when the file has no subject.
@@ -15,7 +17,7 @@
 use std::ops::Range;
 
 use crate::metadata::Stats;
-use crate::metadata::{Metadata, format_series_number};
+use crate::metadata::{Metadata, clean_tags, format_series_number};
 use crate::opf::{Creator, Element, NS_OPF, Opf, SeriesForm, Version, indent_before};
 
 #[cfg(test)]
@@ -159,20 +161,18 @@ pub fn splice(opf: &Opf, record: &Metadata, stats: &Stats) -> String {
     }
 
     // Tags, matched to the subjects by value.
+    let tags = clean_tags(&record.tags);
     for subject in &opf.subjects {
-        if !record.tags.contains(&subject.value) {
+        if !tags.contains(&subject.value) {
             edits.push(remove(text, &subject.range));
             for range in &subject.refinements {
                 edits.push(remove(text, range));
             }
         }
     }
-    let mut new_tags: Vec<&String> = Vec::new();
-    for tag in &record.tags {
-        if !opf.subjects.iter().any(|s| &s.value == tag) && !new_tags.contains(&tag) {
-            new_tags.push(tag);
-        }
-    }
+    let new_tags = tags
+        .iter()
+        .filter(|tag| !opf.subjects.iter().any(|s| s.value == **tag));
     // The end of the run of subjects: the last subject or the last meta
     // that refines one, whichever ends later.
     let run_end = opf

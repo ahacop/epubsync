@@ -12,10 +12,10 @@
 //! clears the series and the form ignores the number beside it. A
 //! number that is not a number is an error.
 //!
-//! The tags input holds one tag per line, because a tag can hold a
-//! comma: "Detective and mystery stories, English" is one subject
-//! heading. Each line is trimmed, an empty line is dropped, and a line
-//! that repeats an earlier one is dropped. No lines clears the tags.
+//! The tags input holds one tag per line. Each line becomes a tag in
+//! lower case with dashes, so "Space Opera" is `space-opera`. An empty
+//! line is dropped, and a line that repeats an earlier tag is dropped.
+//! No lines clears the tags.
 //!
 //! The description is the one field the form does not trim. It goes
 //! into the record as the reader typed it, HTML included, so the markup
@@ -432,14 +432,14 @@ mod tests {
     }
 
     #[test]
-    fn each_line_is_a_tag_and_a_comma_stays_in_it() {
+    fn each_line_is_a_tag_in_lower_case_with_dashes() {
         let mut form = form();
         form.tags = text_editor::Content::with_text(
             " Short \n\nDetective and mystery stories, English\nShort\n",
         );
         assert_eq!(
             form.record().unwrap().tags,
-            vec!["Short", "Detective and mystery stories, English"]
+            vec!["short", "detective-and-mystery-stories-english"]
         );
         form.tags = text_editor::Content::with_text(" \n ");
         assert!(form.record().unwrap().tags.is_empty());
@@ -453,7 +453,7 @@ mod tests {
                 name: "Ann Leckie".to_string(),
                 sort: "Leckie, Ann".to_string(),
             }],
-            tags: vec!["Space opera".to_string(), "Ships, sentient".to_string()],
+            tags: vec!["space-opera".to_string(), "sentient-ships".to_string()],
             series: Some(Series {
                 name: "Imperial Radch".to_string(),
                 number: Some(1.0),

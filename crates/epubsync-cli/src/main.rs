@@ -13,7 +13,7 @@ use epubsync_core::kobo::eject::Ejected;
 use epubsync_core::kobo::{self, Kobo};
 use epubsync_core::library::{Book, Field, HistoryRow, ImportOutcome, Library, ProgressRow};
 use epubsync_core::metadata::{Author, Metadata, Series, clean_tags, format_series_number};
-use epubsync_core::query::{Filter, Query, Sort, SortKey};
+use epubsync_core::query::{Filter, Query, Sort, SortKey, tag_counts};
 use epubsync_core::sort_name::sort_name;
 use epubsync_core::sync::{self as core_sync, Gate};
 use serde::Serialize;
@@ -53,7 +53,7 @@ enum Command {
         /// Show only the books with this text in the series name
         #[arg(long)]
         series: Option<String>,
-        /// Show only the books that carry this tag. The whole tag has to match, in any case. Repeat for several, and a book has to carry every one
+        /// Show only the books that carry this tag. The whole tag has to match. Repeat for several, and a book has to carry every one
         #[arg(long = "tag")]
         tags: Vec<String>,
         /// Show only the books being read, by the progress row read last
@@ -102,7 +102,7 @@ enum Command {
         /// An author as "Name" or "Name|Sort name". Repeat for several. Replaces the list
         #[arg(long = "author")]
         authors: Vec<String>,
-        /// A tag. Repeat for several. Replaces the list, and an empty one clears it
+        /// A tag, stored in lower case with dashes. Repeat for several. Replaces the list, and an empty one clears it
         #[arg(long = "tag")]
         tags: Vec<String>,
         #[arg(long)]
@@ -152,6 +152,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List every tag with the number of books that carry it, or rename one
+    #[command(args_conflicts_with_subcommands = true)]
+    Tags {
+        #[command(subcommand)]
+        action: Option<TagsAction>,
+        /// Print the tags as a JSON array
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum TagsAction {
+    /// Rename a tag on every book that carries it. A book that carries both tags keeps one
+    Rename { old: String, new: String },
 }
 
 /// The `--sort` values, one per core sort key.
@@ -293,6 +308,11 @@ fn run(command: Command) -> Result<()> {
             },
         ),
         Command::Words { book, device, json } => words(&config, book, device.as_deref(), json),
+        Command::Tags { action: None, json } => tags(&config, json),
+        Command::Tags {
+            action: Some(TagsAction::Rename { old, new }),
+            ..
+        } => rename_tag(&config, &old, &new),
         Command::Eject { device } => {
             let kobo = find_kobo(device.as_deref())?;
             eject(&kobo)
@@ -439,7 +459,6 @@ fn show(config: &Config, id: i64, json: bool) -> Result<()> {
                 ),
                 None => ("Series", s.name.clone()),
             }),
-            // One line per tag, because a tag can hold a comma.
             Field::Tags(tags) => lines.extend(tags.iter().map(|t| ("Tag", t.clone()))),
             Field::WordCount(w) => lines.push(("Words", w.to_string())),
             Field::ReadingEase(e) => lines.push(("Ease", format!("{e:.0}"))),
@@ -531,6 +550,28 @@ fn words(config: &Config, book: Option<i64>, device: Option<&str>, json: bool) -
             "{}  {:<24}  {:>5}  {}  ({})",
             w.looked_up_at, w.word, w.book_id, w.book_title, w.device_serial
         );
+    }
+    Ok(())
+}
+
+fn tags(config: &Config, json: bool) -> Result<()> {
+    let lib = Library::open(config)?;
+    let tags = tag_counts(&lib.list()?);
+    if json {
+        return print_json(&tags);
+    }
+    for t in tags {
+        println!("{:>5}  {}", t.count, t.tag);
+    }
+    Ok(())
+}
+
+fn rename_tag(config: &Config, old: &str, new: &str) -> Result<()> {
+    let mut lib = Library::open(config)?;
+    match lib.rename_tag(old, new)? {
+        0 => bail!("no book carries the tag {old}"),
+        1 => println!("renamed the tag on 1 book"),
+        n => println!("renamed the tag on {n} books"),
     }
     Ok(())
 }

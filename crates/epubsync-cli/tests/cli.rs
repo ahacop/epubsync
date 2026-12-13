@@ -724,10 +724,10 @@ fn edits_shows_and_filters_by_tags() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "Tag        Short\nTag        Gethen, planet\n",
+            "Tag        short\nTag        gethen-planet\n",
         ));
     let book = json_output(env.cmd().args(["show", "1", "--json"]));
-    assert_eq!(book["tags"], serde_json::json!(["Short", "Gethen, planet"]));
+    assert_eq!(book["tags"], serde_json::json!(["short", "gethen-planet"]));
     let book = json_output(env.cmd().args(["show", "2", "--json"]));
     assert_eq!(book["tags"], serde_json::json!([]));
 
@@ -739,12 +739,15 @@ fn edits_shows_and_filters_by_tags() {
             .map(|b| b["id"].as_i64().unwrap())
             .collect()
     };
-    // A tag rule takes the whole tag, in any case.
+    // A tag rule takes the whole tag, in any spelling of it.
     assert_eq!(ids(&["--tag", "short"]), [1, 3]);
-    assert_eq!(ids(&["--tag", "short", "--tag", "short stories"]), [3]);
+    assert_eq!(ids(&["--tag", "SHORT", "--tag", "Gethen, planet"]), [1]);
+    assert_eq!(ids(&["--tag", "Short Stories"]), [3]);
     assert!(ids(&["--tag", "gethen"]).is_empty());
     // The text takes a part of a tag.
     assert_eq!(ids(&["gethen"]), [1]);
+    assert_eq!(ids(&["Gethen, pl"]), [1]);
+    assert_eq!(ids(&["short"]), [1, 3]);
 
     // An empty tag clears the list, and the file loses its subjects.
     env.cmd()
@@ -780,5 +783,52 @@ fn the_editor_file_holds_the_tags() {
         .assert()
         .success();
     let book = json_output(env.cmd().args(["show", "1", "--json"]));
-    assert_eq!(book["tags"], serde_json::json!(["Winter", "Envoys"]));
+    assert_eq!(book["tags"], serde_json::json!(["winter", "envoys"]));
+}
+
+#[test]
+fn lists_and_renames_tags() {
+    let env = library_of_three();
+    env.cmd().args(["tags"]).assert().success().stdout("");
+    env.cmd()
+        .args(["edit", "1", "--tag", "Short", "--tag", "Gethen, planet"])
+        .assert()
+        .success();
+    env.cmd()
+        .args(["edit", "3", "--tag", "Short", "--tag", "desert"])
+        .assert()
+        .success();
+
+    env.cmd()
+        .args(["tags"])
+        .assert()
+        .success()
+        .stdout("    1  desert\n    1  gethen-planet\n    2  short\n");
+    assert_eq!(
+        json_output(env.cmd().args(["tags", "--json"])),
+        serde_json::json!([
+            {"tag": "desert", "count": 1},
+            {"tag": "gethen-planet", "count": 1},
+            {"tag": "short", "count": 2},
+        ])
+    );
+
+    env.cmd()
+        .args(["tags", "rename", "Short", "desert"])
+        .assert()
+        .success()
+        .stdout("renamed the tag on 2 books\n");
+    env.cmd()
+        .args(["tags"])
+        .assert()
+        .success()
+        .stdout("    2  desert\n    1  gethen-planet\n");
+    let book = json_output(env.cmd().args(["show", "3", "--json"]));
+    assert_eq!(book["tags"], serde_json::json!(["desert"]));
+
+    env.cmd()
+        .args(["tags", "rename", "Short", "x"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no book carries the tag Short"));
 }

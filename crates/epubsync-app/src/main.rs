@@ -1,5 +1,6 @@
 //! The library viewer: a window with a table of books and, when a book is
-//! selected, its cover and its details in a sidebar on the right. A Words
+//! selected, its cover and its details in a sidebar on the right. A pane
+//! on the left lists the tags, and a click on one filters the table. A Words
 //! tab swaps the table for the list of words looked up on a device. A
 //! Reload button reads the library again, and an Import button or a drop
 //! of files onto the window adds books, with a strip under the toolbar
@@ -23,6 +24,7 @@ mod import;
 mod remove;
 mod sync;
 mod table;
+mod tags;
 mod theme;
 mod updates;
 mod words;
@@ -36,7 +38,7 @@ use epubsync_core::cover::Cover;
 use epubsync_core::device::ReadStatus;
 use epubsync_core::kobo::Kobo;
 use epubsync_core::library::{Book, FileCover, Library, ProgressRow, WordRow, book_file_name};
-use epubsync_core::query::{self, Query, Sort, SortKey};
+use epubsync_core::query::{self, Query, Sort, SortKey, TagCount};
 use iced::event::{self, Event, Status};
 use iced::keyboard::{self, key};
 use iced::widget::{button, column, container, image, markdown, row, space, text, text_input};
@@ -72,6 +74,7 @@ struct Open {
     /// Every looked-up word, newest first. The words pane lists them all
     /// and the sidebar lists the selected book's.
     words: Vec<WordRow>,
+    tags: Vec<TagCount>,
     /// The open row of the words pane, by word id, and its entries from
     /// Webster's 1913 after `dictionary::plain`. An empty list is a word
     /// the dictionary has no entry for; an error is a dictionary file
@@ -100,6 +103,7 @@ struct Open {
     full_cover: Option<image::Handle>,
     /// The book the remove dialog asks about, while the dialog is shown.
     removing: Option<i64>,
+    renaming: Option<tags::Rename>,
     /// The last reload, remove, or open that failed, as one sentence. The
     /// status bar shows it until a reload succeeds.
     error: Option<String>,
@@ -166,6 +170,11 @@ enum Message {
     Sort(SortKey),
     /// A change to the filter field.
     Filter(String),
+    Tag(String),
+    AskRename,
+    RenameInput(String),
+    ConfirmRename,
+    CancelRename,
     /// The table body scrolled to this offset in pixels.
     Scrolled(f32),
     /// The Reload button. The viewer reads the library again.
@@ -306,6 +315,7 @@ impl Open {
             books: Vec::new(),
             progress: BTreeMap::new(),
             words: Vec::new(),
+            tags: Vec::new(),
             definition: None,
             pane: Pane::Books,
             query: Query::default(),
@@ -314,6 +324,7 @@ impl Open {
             covers: BTreeMap::new(),
             full_cover: None,
             removing: None,
+            renaming: None,
             error: None,
             import: None,
             before: None,
@@ -333,6 +344,7 @@ impl Open {
         let books = library.list()?;
         let progress = library.progress()?;
         let words = library.words(None, None)?;
+        self.tags = query::tag_counts(&books);
         self.books = books;
         self.progress = progress;
         self.words = words;
@@ -353,6 +365,7 @@ impl Open {
     /// reload.
     fn reload(&mut self) {
         self.error = self.read().err().map(|e| format!("Reload failed: {e:#}"));
+        self.drop_gone_tags();
         let Some(id) = self.sidebar.as_ref().map(Sidebar::id) else {
             return;
         };
@@ -363,6 +376,49 @@ impl Open {
             }
             _ => {}
         }
+    }
+
+    fn drop_gone_tags(&mut self) {
+        let tags = &self.tags;
+        self.query
+            .filter
+            .tags
+            .retain(|t| tags.iter().any(|c| c.tag == *t));
+    }
+
+    fn rename_tag(&mut self) {
+        let Some(library) = &mut self.library else {
+            return;
+        };
+        let Some(rename) = &self.renaming else {
+            return;
+        };
+        let Some(new) = rename.new_tag() else {
+            return;
+        };
+        let result = library.rename_tag(&rename.tag, &new);
+        self.reload();
+        match result {
+            Ok(_) => {
+                self.renaming = None;
+                self.query.filter.tags = vec![new];
+            }
+            Err(e) => {
+                if let Some(rename) = &mut self.renaming {
+                    rename.error = Some(format!("Rename failed: {e:#}"));
+                }
+            }
+        }
+    }
+
+    fn pick_tag(&mut self, tag: String) -> Task<Message> {
+        let tags = &mut self.query.filter.tags;
+        if *tags == [tag.as_str()] {
+            tags.clear();
+        } else {
+            *tags = vec![tag];
+        }
+        self.scroll_home()
     }
 
     /// Puts the form in the sidebar on the book it shows. A sidebar
@@ -613,6 +669,7 @@ fn update(viewer: &mut Viewer, message: Message) -> Task<Message> {
         Message::Define(id) => open.define(id),
         // Escape reaches Close while the dialog is shown, and cancels it.
         Message::Close if open.removing.is_some() => open.removing = None,
+        Message::Close if open.renaming.is_some() => open.renaming = None,
         Message::Close if open.full_cover.is_some() => open.full_cover = None,
         // A focused text input takes the first Escape to drop its
         // focus, so the second one reaches here and cancels the edit.
@@ -646,6 +703,20 @@ fn update(viewer: &mut Viewer, message: Message) -> Task<Message> {
             open.query.filter.text = text;
             return open.scroll_home();
         }
+        Message::Tag(tag) => return open.pick_tag(tag),
+        Message::AskRename => {
+            if let Some(tag) = open.query.filter.tags.first() {
+                open.renaming = Some(tags::Rename::new(tag.clone()));
+                return tags::focus_input();
+            }
+        }
+        Message::RenameInput(text) => {
+            if let Some(rename) = &mut open.renaming {
+                rename.input = text;
+            }
+        }
+        Message::ConfirmRename => open.rename_tag(),
+        Message::CancelRename => open.renaming = None,
         Message::Scrolled(offset) => open.scroll = offset,
         Message::Reload => open.reload(),
         Message::Pick => return import::pick(),
@@ -684,6 +755,7 @@ fn update(viewer: &mut Viewer, message: Message) -> Task<Message> {
             if let Some((query, scroll)) = open.before.take() {
                 open.query = query;
                 open.scroll = scroll;
+                open.drop_gone_tags();
                 return table::scroll_to(scroll);
             }
         }
@@ -770,7 +842,15 @@ fn view(viewer: &Viewer) -> Element<'_, Message> {
                 let book = open.books.iter().find(|b| b.id == s.id())?;
                 Some((book, s))
             });
-            let mut main = row![pane].height(Fill);
+            let tags = (open.pane == Pane::Books && open.import.is_none() && !open.tags.is_empty())
+                .then(|| {
+                    tags::view(
+                        &open.tags,
+                        open.query.filter.tags.first(),
+                        open.library.is_some(),
+                    )
+                });
+            let mut main = row![].extend(tags).push(pane).height(Fill);
             if let Some((book, sidebar)) = shown {
                 main = main.push(detail::view(open, book, sidebar));
             }
@@ -793,8 +873,12 @@ fn view(viewer: &Viewer) -> Element<'_, Message> {
             let removing = open
                 .removing
                 .and_then(|id| open.books.iter().find(|b| b.id == id));
-            match removing {
+            let window = match removing {
                 Some(book) => remove::over(window, book, open.library.is_some()),
+                None => window,
+            };
+            match &open.renaming {
+                Some(rename) => tags::over(window, rename, &open.tags, open.library.is_some()),
                 None => window,
             }
         }
@@ -976,6 +1060,90 @@ mod tests {
 
     fn typed(title: &str) -> Message {
         Message::Form(edit::Change::Title(title.to_string()))
+    }
+
+    #[test]
+    fn a_click_on_a_tag_filters_the_table_and_a_second_click_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::init(&dir.path().join("library")).unwrap();
+        for (name, opf) in [
+            ("candide.epub", fixtures::SUBJECTS_OPF),
+            ("lhod.epub", fixtures::EPUB2_OPF),
+        ] {
+            let epub = fixtures::write_epub(dir.path(), name, opf);
+            lib.import(&epub, false).unwrap();
+        }
+        let mut viewer = Viewer::Open(Box::new(Open::new(lib).unwrap()));
+        let shown = |viewer: &Viewer| {
+            let open = state(viewer);
+            open.query.select(&open.books, &open.progress).len()
+        };
+        let tags: Vec<&str> = state(&viewer).tags.iter().map(|t| t.tag.as_str()).collect();
+        assert_eq!(tags, ["optimism-fiction", "satire"]);
+        assert_eq!(shown(&viewer), 2);
+
+        let _ = update(&mut viewer, Message::Tag("satire".to_string()));
+        assert_eq!(state(&viewer).query.filter.tags, ["satire"]);
+        assert_eq!(shown(&viewer), 1);
+
+        let _ = update(&mut viewer, Message::Tag("optimism-fiction".to_string()));
+        assert_eq!(state(&viewer).query.filter.tags, ["optimism-fiction"]);
+
+        let _ = update(&mut viewer, Message::Tag("optimism-fiction".to_string()));
+        assert!(state(&viewer).query.filter.tags.is_empty());
+        assert_eq!(shown(&viewer), 2);
+    }
+
+    #[test]
+    fn a_reload_drops_the_tag_filter_when_no_book_carries_the_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::init(&dir.path().join("library")).unwrap();
+        let epub = fixtures::write_epub(dir.path(), "candide.epub", fixtures::SUBJECTS_OPF);
+        lib.import(&epub, false).unwrap();
+        let mut viewer = Viewer::Open(Box::new(Open::new(lib).unwrap()));
+        let _ = update(&mut viewer, Message::Tag("satire".to_string()));
+
+        let Viewer::Open(open) = &mut viewer else {
+            panic!("the library did not open");
+        };
+        let library = open.library.as_mut().unwrap();
+        assert_eq!(library.rename_tag("Satire", "Humor").unwrap(), 1);
+        let _ = update(&mut viewer, Message::Reload);
+
+        let open = state(&viewer);
+        assert!(open.query.filter.tags.is_empty());
+        assert!(open.tags.iter().any(|t| t.tag == "humor"));
+    }
+
+    #[test]
+    fn rename_from_the_dialog_renames_the_tag_and_keeps_it_selected() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::init(&dir.path().join("library")).unwrap();
+        let epub = fixtures::write_epub(dir.path(), "candide.epub", fixtures::SUBJECTS_OPF);
+        lib.import(&epub, false).unwrap();
+        let mut viewer = Viewer::Open(Box::new(Open::new(lib).unwrap()));
+
+        let _ = update(&mut viewer, Message::AskRename);
+        assert!(state(&viewer).renaming.is_none());
+
+        let _ = update(&mut viewer, Message::Tag("satire".to_string()));
+        let _ = update(&mut viewer, Message::AskRename);
+        let _ = update(&mut viewer, Message::Close);
+        assert!(state(&viewer).renaming.is_none());
+
+        let _ = update(&mut viewer, Message::AskRename);
+        let _ = update(&mut viewer, Message::RenameInput("Dark Comedy".to_string()));
+        let _ = update(&mut viewer, Message::ConfirmRename);
+
+        let open = state(&viewer);
+        assert!(open.renaming.is_none());
+        assert_eq!(open.error, None);
+        assert_eq!(open.query.filter.tags, ["dark-comedy"]);
+        assert_eq!(
+            open.books[0].metadata.tags,
+            ["dark-comedy", "optimism-fiction"]
+        );
+        assert_eq!(open.books[0].revision, 2);
     }
 
     #[test]

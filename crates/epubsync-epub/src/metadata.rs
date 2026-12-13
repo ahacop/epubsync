@@ -21,8 +21,9 @@ pub struct Series {
 pub struct Metadata {
     pub title: String,
     pub authors: Vec<Author>,
-    /// The tags, which the file holds as one `dc:subject` each. No tag is
-    /// empty and no two are the same. `clean_tags` makes a list so.
+    /// The tags, which the file holds as one `dc:subject` each. Each is in
+    /// the form `normalize_tag` gives, none is empty, and no two are the
+    /// same. `clean_tags` makes a list so.
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,14 +74,12 @@ impl Metadata {
     }
 }
 
-/// The tags trimmed, in the order given, without the empty ones and
-/// without a tag that an earlier one equals. Each run of whitespace in a
-/// tag, a line break included, becomes one space, so a tag is one line.
-/// Two tags that differ only in case are two tags.
+/// The tags in the form `normalize_tag` gives, in the order given, without
+/// the empty ones and without a tag that an earlier one equals.
 pub fn clean_tags<T: AsRef<str>>(tags: impl IntoIterator<Item = T>) -> Vec<String> {
     let mut clean: Vec<String> = Vec::new();
     for tag in tags {
-        let tag = one_line(tag.as_ref());
+        let tag = normalize_tag(tag.as_ref());
         if !tag.is_empty() && !clean.contains(&tag) {
             clean.push(tag);
         }
@@ -88,9 +87,26 @@ pub fn clean_tags<T: AsRef<str>>(tags: impl IntoIterator<Item = T>) -> Vec<Strin
     clean
 }
 
-/// The text with each run of whitespace as one space and none at the ends.
-pub(crate) fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// A tag in the one form the library holds: lower case, with a dash in
+/// place of each run of characters that are not letters or digits, and no
+/// dash at either end. An apostrophe is dropped and makes no dash.
+/// "Optimism -- Fiction" is `optimism-fiction` and "Children's stories"
+/// is `childrens-stories`.
+pub fn normalize_tag(tag: &str) -> String {
+    let mut out = String::new();
+    let letters = tag
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '’'))
+        .flat_map(char::to_lowercase);
+    for c in letters {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.truncate(out.trim_end_matches('-').len());
+    out
 }
 
 /// Numbers about the book's text. A Standard Ebooks file carries them in

@@ -11,8 +11,11 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 use crate::device::ReadStatus;
 use crate::library::{Book, ProgressRow};
+use crate::metadata::normalize_tag;
 
 /// What a book is sorted by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +74,9 @@ pub struct Filter {
     pub author: String,
     pub series: String,
     /// Tags the book has to carry, every one of them. A tag here matches
-    /// a whole tag of the book and not a part of one.
+    /// a whole tag of the book and not a part of one. It is compared in
+    /// the form `normalize_tag` gives, so "Short Stories" matches
+    /// `short-stories`.
     pub tags: Vec<String>,
     pub status: Option<ReadStatus>,
 }
@@ -189,7 +194,12 @@ impl Needles {
             title: needle(&filter.title),
             author: needle(&filter.author),
             series: needle(&filter.series),
-            tags: filter.tags.iter().filter_map(|t| needle(t)).collect(),
+            tags: filter
+                .tags
+                .iter()
+                .map(|t| normalize_tag(t))
+                .filter(|t| !t.is_empty())
+                .collect(),
             status: filter.status,
         }
     }
@@ -203,15 +213,19 @@ impl Needles {
                 .as_ref()
                 .is_some_and(|s| s.name.to_lowercase().contains(n))
         };
-        let tags: Vec<String> = m.tags.iter().map(|t| t.to_lowercase()).collect();
-        let in_tag = |n: &str| tags.iter().any(|t| t.contains(n));
+        let in_tag = |n: &str| {
+            let dashed = normalize_tag(n);
+            m.tags
+                .iter()
+                .any(|t| t.contains(n) || (!dashed.is_empty() && t.contains(&dashed)))
+        };
         self.text
             .as_deref()
             .is_none_or(|n| in_title(n) || in_author(n) || in_series(n) || in_tag(n))
             && self.title.as_deref().is_none_or(in_title)
             && self.author.as_deref().is_none_or(in_author)
             && self.series.as_deref().is_none_or(in_series)
-            && self.tags.iter().all(|n| tags.contains(n))
+            && self.tags.iter().all(|n| m.tags.contains(n))
             && self.status.is_none_or(|s| status(progress, book.id) == s)
     }
 }
@@ -261,6 +275,28 @@ fn compare(a: &Option<Key>, b: &Option<Key>) -> Ordering {
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: usize,
+}
+
+pub fn tag_counts(books: &[Book]) -> Vec<TagCount> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for book in books {
+        for tag in &book.metadata.tags {
+            *counts.entry(tag).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(tag, count)| TagCount {
+            tag: tag.to_string(),
+            count,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -596,8 +632,8 @@ mod tests {
     #[test]
     fn a_tag_rule_matches_a_whole_tag_and_the_text_matches_a_part() {
         let (mut books, progress) = library();
-        books[0].metadata.tags = vec!["Clergy -- Fiction".into(), "Short".into()];
-        books[1].metadata.tags = vec!["Short stories".into()];
+        books[0].metadata.tags = vec!["clergy-fiction".into(), "short".into()];
+        books[1].metadata.tags = vec!["short-stories".into()];
         let ids = |filter: Filter| -> Vec<i64> {
             filtered(filter)
                 .select(&books, &progress)
@@ -612,12 +648,38 @@ mod tests {
         assert_eq!(ids(tags(&[" short "])), vec![1]);
         assert_eq!(ids(tags(&["SHORT", "clergy -- fiction"])), vec![1]);
         assert!(ids(tags(&["short", "short stories"])).is_empty());
+        assert_eq!(ids(tags(&["Short Stories"])), vec![2]);
         assert_eq!(ids(tags(&["  "])), vec![1, 2, 3]);
         let text = Filter {
             text: "short".into(),
             ..Filter::default()
         };
         assert_eq!(ids(text), vec![1, 2]);
+        let text = Filter {
+            text: "Clergy -- Fic".into(),
+            ..Filter::default()
+        };
+        assert_eq!(ids(text), vec![1]);
+    }
+
+    #[test]
+    fn tag_counts_lists_each_tag_once_in_name_order() {
+        let (mut books, _) = library();
+        books[0].metadata.tags = vec!["satire".into(), "clergy".into()];
+        books[1].metadata.tags = vec!["satire".into(), "belgium".into()];
+        let counts: Vec<(String, usize)> = tag_counts(&books)
+            .into_iter()
+            .map(|t| (t.tag, t.count))
+            .collect();
+        assert_eq!(
+            counts,
+            vec![
+                ("belgium".to_string(), 1),
+                ("clergy".to_string(), 1),
+                ("satire".to_string(), 2),
+            ]
+        );
+        assert!(tag_counts(&books[2..]).is_empty());
     }
 
     #[test]
