@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.1.13 (2026-12-13)
+
+Books have tags. A tag is one `dc:subject` element in the book file,
+which is where Calibre writes its tags and Standard Ebooks writes its
+subject headings. Import reads them, `edit --tag` and the viewer's edit
+form set them, `show` and the sidebar list them, and `list --tag` and the
+filter field match them. The library holds every tag in lower case with
+a dash between words, so the subject "Optimism -- Fiction" is the tag
+`optimism-fiction`. The book file keeps each subject as the publisher
+spelled it, and only a new tag is written in the dashed form. The first
+run after the update reads the subjects of every book in the library,
+which opens each file once.
+
+`tags` prints every tag with the number of books that carry it, and
+`tags rename <old> <new>` renames a tag on every book that carries it.
+The viewer has a pane on the left of the table with each tag and its
+count. A click on a tag filters the table, and the Rename… button there
+renames the selected tag.
+
+Sync makes Kobo collections. There is one collection per tag, with every
+book on the device that carries the tag. There is also one collection
+per word count range, from `length-1-short-story` for under 7,500 words
+to `length-8-epic` for 250,000 and over, so the Kobo can list the books
+by length. The config file can set other ranges with `[[length]]`
+tables, and `length = []` turns them off. Sync changes only the
+collections it made and only the entries of library books. `sync
+--dry-run` prints one line per collection that changes, and
+`--no-collections` leaves the collections as they are. The collection
+writes follow Calibre's Kobo driver and run only on a Kobo database
+version the app has been tested with.
+
 ## 0.1.12 (2026-12-06)
 
 The macOS release is an app. It was a tarball with two bare binaries and
