@@ -39,6 +39,7 @@
               export GOFLAGS=-mod=vendor
               export GOPROXY=off
               export CGO_ENABLED=1
+              export LIBSQLITE3_SYS_USE_PKG_CONFIG=0
             '';
             cargoBuildFlags = [ "-p" name ];
           } // extra);
